@@ -42,7 +42,7 @@ browser = [
     "playwright>=1.40.0,<2.0",
 ]
 documents = [
-    "pypdf>=6.21.1,<7.0",
+    "pypdf>=6.21.4,<7.0",
 ]
 code-intel = [
     "tree-sitter>=0.21.0,<1.0",
@@ -114,7 +114,7 @@ markers = [
 
 [tool.mutmut]
 source_paths = ["radsim"]
-also_copy = ["install.py", "scripts"]
+also_copy = ["install.py", "scripts", "formal"]
 only_mutate = [
     "radsim/agent_api.py",
     "radsim/agent_policy.py",
