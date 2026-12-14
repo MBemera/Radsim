@@ -6,14 +6,32 @@ alongside provider/model/rate-limit settings.
 
 import json
 import logging
+import os
 
 from .config import CONFIG_DIR, SETTINGS_FILE, load_settings_file
+from .omarchy import is_omarchy, load_omarchy_colors, omarchy_theme_name
 from .terminal import supports_color
 
 logger = logging.getLogger(__name__)
 
 
+_OMARCHY_FALLBACK_COLORS = {
+    "primary": "#4CC2FF",
+    "accent": "#B884E6",
+    "success": "#6DB876",
+    "warning": "#E6AA42",
+    "error": "#E85D68",
+    "muted": "#8B92A0",
+    "subtle": "#24272F",
+}
+
+
 PALETTES = {
+    "omarchy": {
+        "label": "Omarchy System (live desktop theme)",
+        "description": "Follows your active Omarchy theme colors.toml automatically.",
+        "colors": dict(_OMARCHY_FALLBACK_COLORS),
+    },
     "classic": {
         "label": "Classic (saturated cyan/magenta)",
         "description": "The original RadSim palette.",
@@ -131,7 +149,7 @@ FONT_PROFILES = {
 
 DEFAULT_FONT_PROFILE = "unicode"
 ANIMATION_LEVELS = ("full", "subtle", "off")
-DEFAULT_ANIMATION_LEVEL = "subtle"
+DEFAULT_ANIMATION_LEVEL = "full"
 
 TOOL_CATEGORY_COLORS = {
     "read": "primary",
@@ -193,8 +211,28 @@ RECOMMENDED_FONTS = [
 ]
 
 
+def _build_omarchy_palette():
+    live_colors = load_omarchy_colors()
+    theme_name = omarchy_theme_name()
+    colors = dict(_OMARCHY_FALLBACK_COLORS)
+    if live_colors:
+        for key in colors:
+            if key in live_colors:
+                colors[key] = live_colors[key]
+    label = f"Omarchy System ({theme_name})" if theme_name else "Omarchy System (live desktop theme)"
+    return {
+        "label": label,
+        "description": "Follows your active Omarchy theme colors.toml automatically.",
+        "colors": colors,
+    }
+
+
 def load_active_palette_name():
     settings = load_settings_file()
+    if "theme_palette" not in settings:
+        if is_omarchy() and load_omarchy_colors() is not None:
+            return "omarchy"
+        return DEFAULT_PALETTE
     name = settings.get("theme_palette", DEFAULT_PALETTE)
     if name not in PALETTES:
         return DEFAULT_PALETTE
@@ -202,15 +240,43 @@ def load_active_palette_name():
 
 
 def load_active_palette():
-    return PALETTES[load_active_palette_name()]
+    name = load_active_palette_name()
+    if name == "omarchy":
+        return _build_omarchy_palette()
+    return PALETTES[name]
+
+
+def get_palette_info(name):
+    """Return palette metadata, reading live colors for the 'omarchy' palette."""
+    if name == "omarchy":
+        return _build_omarchy_palette()
+    return PALETTES[name]
 
 
 def load_active_font_profile_name():
     settings = load_settings_file()
+    if "theme_font_profile" not in settings:
+        if is_omarchy():
+            return "nerd"
+        return DEFAULT_FONT_PROFILE
     name = settings.get("theme_font_profile", DEFAULT_FONT_PROFILE)
     if name not in FONT_PROFILES:
         return DEFAULT_FONT_PROFILE
     return name
+
+
+def load_quiet_startup():
+    """Return True when RadSim should use the 1-line compact header instead of the animated banner."""
+    if os.environ.get("RADSIM_BANNER", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    settings = load_settings_file()
+    if "quiet_startup" in settings:
+        return bool(settings["quiet_startup"])
+    return False
+
+
+def save_quiet_startup(enabled):
+    _update_settings({"quiet_startup": bool(enabled)})
 
 
 def load_active_font_profile():

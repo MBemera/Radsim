@@ -80,7 +80,8 @@ class TestRunShellCommand:
 
     @patch("radsim.tools.shell._execute")
     def test_large_stdout_is_truncated(self, mock_run):
-        large_output = "x" * 100_000
+        oversize = MAX_OUTPUT_SIZE + 50_000
+        large_output = "x" * oversize
         mock_run.return_value = MagicMock(
             returncode=0,
             stdout=large_output,
@@ -91,7 +92,7 @@ class TestRunShellCommand:
 
         assert result["success"] is True
         assert "truncated" in result["stdout"].lower()
-        assert len(result["stdout"]) < 100_000
+        assert len(result["stdout"]) < oversize
 
     def test_empty_command_rejected(self):
         result = run_shell_command("")
@@ -220,10 +221,11 @@ class TestRunnerHardening:
         mock_killpg.assert_called_once_with(4242, signal.SIGKILL)
 
     def test_real_output_is_bounded_while_process_runs(self):
-        result = run_process([sys.executable, "-c", "import sys; sys.stdout.write('x' * 100000)"])
+        oversize = MAX_OUTPUT_SIZE + 50_000
+        result = run_process([sys.executable, "-c", f"import sys; sys.stdout.write('x' * {oversize})"])
 
         assert result["success"] is True
-        assert len(result["stdout"]) < 100_000
+        assert len(result["stdout"]) < oversize
         assert len(result["stdout"]) <= MAX_OUTPUT_SIZE + 100
         assert "truncated" in result["stdout"].lower()
 

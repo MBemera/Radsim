@@ -6,6 +6,7 @@ from radsim.mascot_spinner import (
     MASCOT_FRAMES,
     MASCOT_INTERVAL_MS,
     MASCOT_NAME,
+    MASCOT_STATIC,
     register_mascot_spinner,
 )
 
@@ -26,8 +27,10 @@ def test_register_is_idempotent():
 def test_frames_have_consistent_width():
     widths = {len(frame) for frame in MASCOT_FRAMES}
     assert len(widths) == 1, f"frame widths drift, layout will jitter: {widths}"
+    assert len(MASCOT_STATIC) == next(iter(widths))
 
 
-def test_frames_blink_eyes():
-    assert any("(-_-)" in frame for frame in MASCOT_FRAMES)
-    assert any("(^_^)" in frame for frame in MASCOT_FRAMES)
+def test_frames_form_seamless_harmonic_wave():
+    assert len(MASCOT_FRAMES) >= 8
+    assert len(set(MASCOT_FRAMES)) == len(MASCOT_FRAMES)
+    assert any("█" in frame for frame in MASCOT_FRAMES)

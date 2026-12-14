@@ -59,10 +59,12 @@ class TestReadFile:
         assert "outside project" in result["error"].lower()
 
     def test_read_large_file_rejected(self, tmp_path, monkeypatch):
-        """Files exceeding MAX_FILE_SIZE (100KB) are rejected."""
+        """Files exceeding MAX_FILE_SIZE are rejected."""
+        from radsim.tools.constants import MAX_FILE_SIZE
+
         monkeypatch.chdir(tmp_path)
         large_file = tmp_path / "large.txt"
-        large_file.write_text("x" * 200_000)
+        large_file.write_text("x" * (MAX_FILE_SIZE + 100))
 
         result = read_file("large.txt")
 
@@ -70,10 +72,13 @@ class TestReadFile:
         assert "too large" in result["error"].lower()
 
     def test_read_file_content_truncated_at_max_display_size(self, tmp_path, monkeypatch):
-        """Content exceeding MAX_TRUNCATED_SIZE (20KB) is truncated."""
+        """Content exceeding MAX_TRUNCATED_SIZE is truncated."""
+        from radsim.tools.constants import MAX_TRUNCATED_SIZE
+
         monkeypatch.chdir(tmp_path)
         # Create file just under MAX_FILE_SIZE but over MAX_TRUNCATED_SIZE
-        content = "a" * 50_000
+        size = MAX_TRUNCATED_SIZE + 10_000
+        content = "a" * size
         big_file = tmp_path / "big.txt"
         big_file.write_text(content)
 
@@ -81,7 +86,7 @@ class TestReadFile:
 
         assert result["success"] is True
         assert "Truncated" in result["content"]
-        assert len(result["content"]) < 50_000
+        assert len(result["content"]) < size
 
     def test_read_file_with_offset_and_limit(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

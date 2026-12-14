@@ -51,8 +51,17 @@ class RadSimAgent(
             reasoning_effort=getattr(config, "reasoning_effort", None),
         )
         self.messages = []
-        self.system_prompt = get_system_prompt(config.provider, config.model)
+        self.session_id = None
+        prompt_kwargs = {}
+        if getattr(config, "no_skills", False):
+            prompt_kwargs["no_skills"] = True
+        if getattr(config, "no_context_files", False):
+            prompt_kwargs["no_context_files"] = True
+        if getattr(config, "extra_skill_paths", ()):
+            prompt_kwargs["extra_skill_paths"] = config.extra_skill_paths
+        self.system_prompt = get_system_prompt(config.provider, config.model, **prompt_kwargs)
         self.usage_stats = empty_usage_totals()
+        self._last_tokens_per_second = None
         self.performance_telemetry = PerformanceTelemetry.from_environment()
         self._performance_request_index = 0
 
@@ -146,18 +155,23 @@ class RadSimAgent(
         self._telegram_processor_started = True
 
 
-def run_single_shot(config, prompt, context_file=None):
+def run_single_shot(config, prompt, context_file=None, *, session_data=None):
     """Run a single-shot command and return the result."""
     from .agent_runtime import run_single_shot as run_single_shot_runtime
 
-    return run_single_shot_runtime(config, prompt, context_file)
+    return run_single_shot_runtime(config, prompt, context_file, session_data=session_data)
 
 
-def run_interactive(config, context_file=None):
+def run_interactive(config, context_file=None, *, session_data=None, initial_prompt=None):
     """Run the interactive conversation loop."""
     from .agent_runtime import run_interactive as run_interactive_runtime
 
-    return run_interactive_runtime(config, context_file)
+    return run_interactive_runtime(
+        config,
+        context_file,
+        session_data=session_data,
+        initial_prompt=initial_prompt,
+    )
 
 
 def print_tools_list():

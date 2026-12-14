@@ -181,8 +181,17 @@ class AgentApiMixin:
         from .context_budget import DEFAULT_CONTEXT_OUTPUT_RESERVE_TOKENS
 
         prompt_started_at = time.perf_counter()
+        prompt_kwargs = {}
+        if getattr(self.config, "no_skills", False):
+            prompt_kwargs["no_skills"] = True
+        if getattr(self.config, "no_context_files", False):
+            prompt_kwargs["no_context_files"] = True
+        if getattr(self.config, "extra_skill_paths", ()):
+            prompt_kwargs["extra_skill_paths"] = self.config.extra_skill_paths
         self.system_prompt = get_system_prompt(
-            getattr(self.config, "provider", None), getattr(self.config, "model", None)
+            getattr(self.config, "provider", None),
+            getattr(self.config, "model", None),
+            **prompt_kwargs,
         )
         prompt_construction_ms = (time.perf_counter() - prompt_started_at) * 1000
         self.check_and_prune()
@@ -221,6 +230,7 @@ class AgentApiMixin:
         spinner.start()
         provider_started_at = time.perf_counter()
         first_chunk_ms = None
+        first_token_at = None
 
         try:
             if self.config.stream:
@@ -239,7 +249,9 @@ class AgentApiMixin:
                         break
 
                     if first_chunk:
-                        first_chunk_ms = (time.perf_counter() - provider_started_at) * 1000
+                        now = time.perf_counter()
+                        first_chunk_ms = (now - provider_started_at) * 1000
+                        first_token_at = now
                         spinner.stop()
                         print()
                         first_chunk = False
@@ -257,6 +269,11 @@ class AgentApiMixin:
 
                 if response is None:
                     response = {"content": [], "stop_reason": "error", "usage": {}}
+                elif first_token_at is not None:
+                    stream_seconds = time.perf_counter() - first_token_at
+                    out_tokens = response.get("usage", {}).get("output_tokens", 0)
+                    if stream_seconds >= 0.25 and out_tokens > 0:
+                        self._last_tokens_per_second = out_tokens / stream_seconds
             else:
                 response = self.client.chat(
                     messages=self.messages,
@@ -533,7 +550,8 @@ class AgentApiMixin:
                 if self._task_outcome_tracker is not None:
                     self._task_outcome_tracker.mark_cancelled()
 
-            if getattr(self, "_blocked_tool_count", 0) >= 3:
+            direct_mode = hasattr(self, "_is_direct_execution") and self._is_direct_execution()
+            if not direct_mode and getattr(self, "_blocked_tool_count", 0) >= 3:
                 tool_results.append(
                     {
                         "type": "tool_result",
@@ -690,7 +708,8 @@ class AgentApiMixin:
         # tool_result blocks must precede other content in the user message.
         self.messages.append({"role": "user", "content": tool_results + image_blocks})
 
-        if getattr(self, "_blocked_tool_count", 0) >= 3:
+        direct_mode = hasattr(self, "_is_direct_execution") and self._is_direct_execution()
+        if not direct_mode and getattr(self, "_blocked_tool_count", 0) >= 3:
             return "Stopped after three permission refusals this turn. Blocked actions were not executed. Review the refusals before continuing; earlier successful actions may have changed files."
 
         if user_rejected:

@@ -44,20 +44,25 @@ class Config:
     api_key: str
     model: str
     auto_confirm: bool = False
+    safe_mode: bool = False
+    quiet_startup: bool | None = None
+    no_skills: bool = False
+    no_context_files: bool = False
+    extra_skill_paths: tuple[str, ...] = ()
     trust_mode: str = "medium"
     verbose: bool = False
     stream: bool = True
     agent_config: dict = field(default_factory=dict)
     reasoning_effort: str = DEFAULT_REASONING_EFFORT
-    # Rate limiting settings (aggressive loop protection)
-    max_api_calls_per_turn: int = 15  # Hard stop after 15 calls without user input
+    # Rate limiting settings (generous defaults for Pi-style multi-step work)
+    max_api_calls_per_turn: int = 75
     max_session_input_tokens: int = 0  # 0 = unlimited (set to 500000 for budget limit)
     max_session_output_tokens: int = 0  # 0 = unlimited (set to 100000 for budget limit)
     max_context_input_tokens: int = DEFAULT_CONTEXT_INPUT_TOKENS
     context_output_reserve_tokens: int = DEFAULT_CONTEXT_OUTPUT_RESERVE_TOKENS
     context_recovery_tokens: int = DEFAULT_CONTEXT_RECOVERY_TOKENS
     rate_limit_cooldown_ms: int = 50  # Faster cooldown
-    circuit_breaker_threshold: int = 3
+    circuit_breaker_threshold: int = 8
 
 
 # Rate limit tiers - user-selectable API call limits per turn
@@ -69,7 +74,7 @@ RATE_LIMIT_TIERS = {
     "unlimited": {"max_calls": 200, "label": "Maximum (200 calls)", "description": "Maximum throughput - use with caution"},
 }
 
-DEFAULT_RATE_LIMIT_TIER = "standard"
+DEFAULT_RATE_LIMIT_TIER = "heavy"
 
 
 # Available models for each provider (OpenRouter choices verified 13 Oct 2026)
@@ -1474,6 +1479,13 @@ def load_config(
     auto_confirm=False,
     verbose=False,
     stream=True,
+    *,
+    safe_mode=False,
+    reasoning_effort_override=None,
+    quiet_startup=None,
+    no_skills=False,
+    no_context_files=False,
+    extra_skill_paths=(),
 ):
     """Load configuration from environment or overrides."""
     # Load from env files and settings.json
@@ -1596,7 +1608,11 @@ def load_config(
         rate_limit_tier = DEFAULT_RATE_LIMIT_TIER
     max_api_calls = RATE_LIMIT_TIERS[rate_limit_tier]["max_calls"]
 
-    reasoning_effort = settings_config.get("reasoning_effort", DEFAULT_REASONING_EFFORT)
+    reasoning_effort = reasoning_effort_override or settings_config.get(
+        "reasoning_effort", DEFAULT_REASONING_EFFORT
+    )
+    if reasoning_effort == "off":
+        reasoning_effort = "none"
     if reasoning_effort not in REASONING_EFFORT_LEVELS:
         reasoning_effort = DEFAULT_REASONING_EFFORT
     reasoning_effort = resolve_reasoning_effort(provider, model, reasoning_effort)
@@ -1633,6 +1649,11 @@ def load_config(
         api_key=api_key,
         model=model,
         auto_confirm=auto_confirm,
+        safe_mode=safe_mode,
+        quiet_startup=quiet_startup,
+        no_skills=no_skills,
+        no_context_files=no_context_files,
+        extra_skill_paths=tuple(extra_skill_paths or ()),
         verbose=final_verbose,
         stream=final_stream,
         agent_config=agent_config,

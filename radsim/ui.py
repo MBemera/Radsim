@@ -2,6 +2,7 @@
 
 import logging
 import sys
+import time
 
 from rich.console import Console, Group
 from rich.control import Control
@@ -129,8 +130,40 @@ def _tool_line(verb, color_name, argument, result, duration="", status=None):
     return text
 
 
+class _KineticWaveRenderable:
+    """Rich renderable drawing a TrueColor primary->accent harmonic wave spinner."""
+
+    def __init__(self, message: str):
+        self.message = message
+        self._start = time.monotonic()
+
+    def __rich__(self) -> Text:
+        from .banner import _active_rgb_palette, _lerp_rgb
+        from .mascot_spinner import MASCOT_FRAMES, MASCOT_INTERVAL_MS
+
+        elapsed_ms = (time.monotonic() - self._start) * 1000.0
+        frame_idx = int(elapsed_ms // MASCOT_INTERVAL_MS) % len(MASCOT_FRAMES)
+        frame = MASCOT_FRAMES[frame_idx]
+
+        colors = _active_rgb_palette()
+        primary = colors["primary"]
+        accent = colors["accent"]
+        white = colors["white"]
+
+        text = Text("  ")
+        denom = max(len(frame) - 1, 1)
+        for col, ch in enumerate(frame):
+            rgb = _lerp_rgb(primary, accent, col / denom)
+            if ch in ("▇", "█"):
+                rgb = _lerp_rgb(rgb, white, 0.35)
+            text.append(ch, style=f"rgb({rgb[0]},{rgb[1]},{rgb[2]})")
+        text.append("  ")
+        text.append(self.message, style="primary")
+        return text
+
+
 class Spinner:
-    """Contextual spinner for single-step operations."""
+    """Contextual TrueColor kinetic wave spinner for Ghostty and modern terminals."""
 
     def __init__(self, message="Thinking...", delay=0.1, style="dots"):
         self.message = message
@@ -138,6 +171,7 @@ class Spinner:
         self.style = style
         self.animation_level = load_active_animation_level()
         self.status = None
+        self._renderable = None
         self.is_active = False
         self._inline_visible = False
 
@@ -147,12 +181,12 @@ class Spinner:
             return
 
         if self.animation_level == "full":
-            speed = 0.08 / self.delay if self.delay > 0 else 1.0
-            self.status = console.status(
-                f"[primary]{self.message}[/primary]",
-                spinner="mascot",
-                spinner_style="primary",
-                speed=speed,
+            self._renderable = _KineticWaveRenderable(self.message)
+            self.status = Live(
+                self._renderable,
+                console=console,
+                refresh_per_second=16,
+                transient=True,
             )
             self.status.start()
         elif self.animation_level == "subtle":
@@ -165,8 +199,8 @@ class Spinner:
     def update(self, message):
         """Update the spinner message."""
         self.message = message
-        if self.animation_level == "full" and self.status is not None:
-            self.status.update(f"[primary]{self.message}[/primary]")
+        if self.animation_level == "full" and self._renderable is not None:
+            self._renderable.message = message
         elif self.animation_level == "subtle" and self._inline_visible:
             _rewrite_inline(Text(f"  {MASCOT_STATIC} {self.message}", style="primary"))
 
@@ -182,6 +216,7 @@ class Spinner:
             self._inline_visible = False
 
         self.status = None
+        self._renderable = None
         self.is_active = False
 
     def __enter__(self):

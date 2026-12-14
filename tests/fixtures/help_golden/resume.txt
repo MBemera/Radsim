@@ -1,0 +1,25 @@
+
+  ╭─────────────────────────────────────────────╮
+  │  /resume                                    │
+  │  Resume Session                             │
+  ╰─────────────────────────────────────────────╯
+
+  Summary:
+    Load a previously saved conversation session from ~/.radsim/sessions/.
+
+  Usage:
+    /resume
+    /resume <session-id>
+
+  Details:
+    Restores message history from a saved session:
+    
+      • (no args)    — Pick from recent sessions interactively
+      • <session-id> — Load by exact ID, unique prefix, or path
+
+  Examples:
+    $ /resume
+    $ /resume 20261214
+
+  Related: /clear  /new
+

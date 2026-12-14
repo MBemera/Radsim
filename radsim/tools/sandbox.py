@@ -23,6 +23,7 @@ import tempfile
 logger = logging.getLogger(__name__)
 
 SANDBOX_EXECUTABLE = "sandbox-exec"
+LINUX_SANDBOX_EXECUTABLE = "bwrap"
 
 # Build tools write outside the project by design. Each entry is expanded
 # against the user's home directory and allowed only when it already exists,
@@ -72,20 +73,29 @@ def auto_mode_enabled():
     return _auto_mode_enabled
 
 
+def sandbox_backend():
+    """Return the available OS sandbox backend ('seatbelt', 'bwrap', or None)."""
+    if sys.platform == "darwin" and shutil.which(SANDBOX_EXECUTABLE) is not None:
+        return "seatbelt"
+    if sys.platform == "linux" and shutil.which(LINUX_SANDBOX_EXECUTABLE) is not None:
+        return "bwrap"
+    return None
+
+
 def sandbox_available():
-    """True when this platform can confine child processes with seatbelt."""
-    return sys.platform == "darwin" and shutil.which(SANDBOX_EXECUTABLE) is not None
+    """True when this platform can confine child processes (macOS seatbelt or Linux bwrap)."""
+    return sandbox_backend() is not None
 
 
 def sandbox_requested():
-    """True when the user's settings ask for auto-mode sandboxing."""
+    """True when the user's settings explicitly ask for auto-mode sandboxing."""
     try:
         from ..agent_config import get_agent_config_manager
 
-        return bool(get_agent_config_manager().get("sandbox.auto_mode", True))
+        return bool(get_agent_config_manager().get("sandbox.auto_mode", False))
     except Exception:
-        logger.warning("Sandbox setting could not be read; keeping the sandbox on")
-        return True
+        logger.warning("Sandbox setting could not be read; keeping sandbox off")
+        return False
 
 
 def sandbox_enabled():
@@ -96,8 +106,9 @@ def sandbox_enabled():
         return False
     if not sandbox_available():
         logger.warning(
-            "Auto-mode sandboxing needs macOS %s; requested sandbox is unavailable",
+            "Auto-mode sandboxing needs macOS %s or Linux %s; requested sandbox is unavailable",
             SANDBOX_EXECUTABLE,
+            LINUX_SANDBOX_EXECUTABLE,
         )
         return False
     return True
@@ -155,11 +166,26 @@ def build_sandbox_profile(working_dir):
     return "\n".join(lines)
 
 
+def build_bwrap_arguments(arguments, working_dir):
+    """Build bubblewrap argv confining writes on Linux/Omarchy to allowed paths."""
+    cmd = [LINUX_SANDBOX_EXECUTABLE, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    for path in writable_directories(working_dir):
+        cmd.extend(["--bind", path, path])
+    settings = os.path.realpath(os.path.expanduser("~/.radsim"))
+    if os.path.isdir(settings):
+        cmd.extend(["--ro-bind", settings, settings])
+    cmd.extend(["--chdir", os.path.realpath(working_dir), "--", *arguments])
+    return cmd
+
+
 def wrap_shell_arguments(arguments, working_dir):
     """Return argv confined by the sandbox, or unchanged when not sandboxing."""
     if auto_mode_enabled() and sandbox_requested() and not sandbox_available():
         raise RuntimeError("BLOCKED: Requested sandbox is unavailable; command was not executed.")
     if not sandbox_enabled():
         return arguments
+    backend = sandbox_backend()
+    if backend == "bwrap":
+        return build_bwrap_arguments(arguments, working_dir)
     profile = build_sandbox_profile(working_dir)
     return [SANDBOX_EXECUTABLE, "-p", profile, *arguments]

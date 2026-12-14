@@ -8,7 +8,7 @@ from collections.abc import Iterable, Sequence
 
 from .commands_metadata import DEFAULT_COMMAND_SPECS, build_help_details
 from .terminal import colorize_ansi, supports_color
-from .theme import glyph, load_active_animation_level
+from .theme import glyph
 from .ui import (
     Spinner,  # noqa: F401 — re-exported for use by agent.py, commands.py, cli.py
     print_error,  # noqa: F401 — re-exported for use by agent.py, commands.py, cli.py
@@ -42,53 +42,15 @@ COLORS = {
     "gray": "\033[90m",
 }
 
-# RadSim ASCII Logo (cube-block style — matches the RadSim brand artwork)
-RADSIM_LOGO_LINES = [
-    "  ██████   █████  ██████  ███████ ██ ███    ███",
-    "  ██   ██ ██   ██ ██   ██ ██      ██ ████  ████",
-    "  ██████  ███████ ██   ██ ███████ ██ ██ ████ ██",
-    "  ██   ██ ██   ██ ██   ██      ██ ██ ██  ██  ██",
-    "  ██   ██ ██   ██ ██████  ███████ ██ ██      ██",
-]
+# Redesigned Nano Banana faceted-prism emblem + architectural RADSIM wordmark
+from .banner import RADSIM_BANNER_LINES as _BANNER_LINES  # noqa: E402
 
-# Logo lines are 47 columns wide (2-space lead + 45 visible cols).
-LOGO_WIDTH = 47
+RADSIM_LOGO_LINES = list(_BANNER_LINES)
+LOGO_WIDTH = max(len(line) for line in RADSIM_LOGO_LINES)
 
-# Robot mascot frames. The body is centered over the logo, with an ASCII
-# lightning bolt zig-zagging out of the upper right of the head and connecting
-# to the body. Each frame is exactly 5 lines so we can overdraw in place.
-RADSIM_ROBOT_FRAMES = [
-    [
-        "                      ╭───╮╱",
-        "                      │◉ ◉│╱",
-        "                      ╰─┬─╯╲",
-        "                     ┌──┴──┐╲",
-        "                     └─────┘╱",
-    ],
-    [
-        "                      ╭───╮╱",
-        "                      │‾ ‾│╱",
-        "                      ╰─┬─╯╲",
-        "                     ┌──┴──┐╲",
-        "                     └─────┘╱",
-    ],
-    [
-        "                      ╭───╮ ",
-        "                      │◉ ◉│ ",
-        "                      ╰─┬─╯ ",
-        "                     ┌──┴──┐ ",
-        "                     └─────┘ ",
-    ],
-    [
-        "                      ╭───╮╱",
-        "                      │◉ ◉│╱",
-        "                      ╰─┬─╯╲",
-        "                     ┌──┴──┐╲",
-        "                     └─────┘╱",
-    ],
-]
-
-ROBOT_HEIGHT = len(RADSIM_ROBOT_FRAMES[0])
+# Kept as a compatible alias for legacy callers importing RADSIM_ROBOT_FRAMES.
+RADSIM_ROBOT_FRAMES = [list(RADSIM_LOGO_LINES)]
+ROBOT_HEIGHT = len(RADSIM_LOGO_LINES)
 
 RADSIM_TAGLINE = "── radically simple coding agent ──"
 
@@ -209,85 +171,32 @@ def _disabled_confirmation_labels():
         return []
 
 
-def print_boot_sequence(provider, model, animated=True):
-    """Print the RadSim boot-up sequence with logo and animation."""
-    animation_level = load_active_animation_level()
-    animated = animated and animation_level == "full"
+def print_boot_sequence(
+    provider,
+    model,
+    animated=True,
+    *,
+    reasoning_effort=None,
+    security_level=None,
+    skill_count=0,
+):
+    """Print the Ghostty-grade RadSim TrueColor logo, animation, and telemetry ribbon."""
+    from .banner import render_boot_banner
+    from .omarchy import is_omarchy, omarchy_theme_name
 
-    print()
-
-    if animated:
-        _animate_robot_drop(RADSIM_ROBOT_FRAMES[0])
-        _animate_robot_loop(RADSIM_ROBOT_FRAMES, cycles=2)
-        _print_logo_solid(RADSIM_LOGO_LINES)
-        print()
-        _animate_tagline(RADSIM_TAGLINE)
-    else:
-        for line in RADSIM_ROBOT_FRAMES[0]:
-            print(colorize(line, "bright_cyan"))
-        for line in RADSIM_LOGO_LINES:
-            print(colorize(line, "bright_cyan"))
-        print()
-        print(colorize(_center_line(RADSIM_TAGLINE), "cyan"))
-
-    print()
-    box_width = 47
-    inner_width = box_width - 4
-
-    print(colorize("  ┌" + "─" * (box_width - 2) + "┐", "dim"))
-
-    provider_val = provider.upper()
-    provider_padding = inner_width - 10 - len(provider_val)
-    print(
-        colorize("  │", "dim")
-        + "  Provider: "
-        + colorize(provider_val, "bright_cyan")
-        + " " * provider_padding
-        + colorize("│", "dim")
+    omarchy_theme = omarchy_theme_name() if is_omarchy() else None
+    render_boot_banner(
+        provider,
+        model,
+        get_radsim_version(),
+        cwd_display=_short_cwd(),
+        branch=_git_branch_short(),
+        reasoning_effort=reasoning_effort,
+        security_level=security_level,
+        omarchy_theme=omarchy_theme,
+        skill_count=skill_count,
+        animated=animated,
     )
-
-    # Model line
-    model_display = model[:28] + ".." if len(model) > 30 else model
-    model_padding = inner_width - 10 - len(model_display)
-    print(
-        colorize("  │", "dim")
-        + "  Model:    "
-        + colorize(model_display, "cyan")
-        + " " * model_padding
-        + colorize("│", "dim")
-    )
-
-    # Version line
-    version_val = get_radsim_version()
-    version_padding = inner_width - 10 - len(version_val)
-    print(
-        colorize("  │", "dim")
-        + "  Version:  "
-        + colorize(version_val, "dim")
-        + " " * version_padding
-        + colorize("│", "dim")
-    )
-
-    print(colorize("  └" + "─" * (box_width - 2) + "┘", "dim"))
-    print()
-
-    disabled_confirmations = _disabled_confirmation_labels()
-    if disabled_confirmations:
-        summary = ", ".join(disabled_confirmations)
-        print(colorize(f"  [!] Confirmation OFF for: {summary} — runs without prompts", "red"))
-        print(colorize("      Restore with: /settings security_level balanced", "dim"))
-        print()
-
-    print(colorize("  Type your request or use commands:", "dim"))
-    print(colorize("    /help", "cyan") + colorize(" - Show all commands", "dim"))
-    print(
-        colorize("    /tools", "cyan")
-        + colorize(f" - List available tools ({_count_tools()} total)", "dim")
-    )
-    print(colorize("    /undo", "cyan") + colorize(" - Revert the last file change", "dim"))
-    print(colorize("    !<cmd>", "cyan") + colorize(" - Run a shell command yourself", "dim"))
-    print(colorize("    /exit", "cyan") + colorize(" - Quit RadSim", "dim"))
-    print()
 
 
 def _count_tools():
@@ -300,9 +209,113 @@ def _count_tools():
         return "many"
 
 
-def print_header(provider, model):
-    """Print the RadSim header (legacy, calls boot sequence)."""
-    print_boot_sequence(provider, model, animated=True)
+def _git_branch_short():
+    """Return current git branch name for compact Pi-style header/footer, or None."""
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if completed.returncode == 0:
+            branch = completed.stdout.strip()
+            if branch and branch != "HEAD":
+                return branch
+    except Exception:
+        pass
+    return None
+
+
+def _short_cwd():
+    """Return current working directory with $HOME collapsed to '~'."""
+    from pathlib import Path
+
+    cwd = str(Path.cwd())
+    home = str(Path.home())
+    if cwd == home:
+        return "~"
+    if cwd.startswith(home + "/"):
+        return "~" + cwd[len(home) :]
+    return cwd
+
+
+def print_compact_header(
+    provider,
+    model,
+    *,
+    reasoning_effort=None,
+    security_level=None,
+    skill_count=0,
+):
+    """Print a crisp Pi-style compact startup header with TrueColor wordmark."""
+    from .banner import render_compact_gradient_wordmark
+    from .omarchy import is_omarchy, omarchy_theme_name
+
+    version = get_radsim_version()
+    branch = _git_branch_short()
+    place = f"{_short_cwd()} ({branch})" if branch else _short_cwd()
+
+    model_label = f"{provider}/{model}"
+    if reasoning_effort and reasoning_effort != "none":
+        model_label += f" · {reasoning_effort}"
+
+    meta_parts = [f"v{version}", model_label]
+    if security_level:
+        meta_parts.append(security_level)
+    if is_omarchy():
+        theme = omarchy_theme_name()
+        meta_parts.append(f"omarchy:{theme}" if theme else "omarchy")
+    if skill_count:
+        meta_parts.append(f"{skill_count} skills")
+
+    print()
+    print(
+        "  "
+        + render_compact_gradient_wordmark()
+        + colorize(" · " + " · ".join(meta_parts), "dim")
+    )
+    print(
+        "  "
+        + colorize(place, "cyan")
+        + colorize("   (/help · /thinking · /safe · !<cmd>)", "dim")
+    )
+    print()
+
+
+def print_header(
+    provider,
+    model,
+    *,
+    quiet=None,
+    reasoning_effort=None,
+    security_level=None,
+    skill_count=0,
+):
+    """Print the RadSim startup header (TrueColor animated banner by default, compact with --quiet)."""
+    from .theme import load_quiet_startup
+
+    use_quiet = load_quiet_startup() if quiet is None else bool(quiet)
+    if use_quiet:
+        print_compact_header(
+            provider,
+            model,
+            reasoning_effort=reasoning_effort,
+            security_level=security_level,
+            skill_count=skill_count,
+        )
+        return
+    print_boot_sequence(
+        provider,
+        model,
+        animated=True,
+        reasoning_effort=reasoning_effort,
+        security_level=security_level,
+        skill_count=skill_count,
+    )
 
 
 def describe_usage_window(minutes):
@@ -338,8 +351,29 @@ def format_usage_limits(usage_limits):
     return "".join(segments)
 
 
-def print_status_bar(model, input_tokens, output_tokens, usage_limits=None):
-    """Print a status bar with model info, token usage, and spend or plan limits."""
+def _format_compact_tokens(count):
+    """Format a token count concisely (e.g. 8.8K, 142K, 1.2M)."""
+    if count < 1000:
+        return str(count)
+    if count < 10_000:
+        return f"{count / 1000:.1f}K"
+    if count < 1_000_000:
+        return f"{round(count / 1000)}K"
+    return f"{count / 1_000_000:.1f}M"
+
+
+def print_status_bar(
+    model,
+    input_tokens,
+    output_tokens,
+    usage_limits=None,
+    *,
+    tokens_per_second=None,
+    context_percent=None,
+    provider=None,
+    reasoning_effort=None,
+):
+    """Print a status bar with model info, token usage, throughput, and spend or plan limits."""
     if not supports_color():
         return
 
@@ -351,12 +385,23 @@ def print_status_bar(model, input_tokens, output_tokens, usage_limits=None):
     columns, _ = shutil.get_terminal_size()
     total_tokens = input_tokens + output_tokens
 
+    extras = []
+    if context_percent is not None and context_percent > 0:
+        extras.append(f"{context_percent:.1f}% ctx")
+    if tokens_per_second is not None and tokens_per_second > 0:
+        extras.append(f"{round(tokens_per_second)} tok/s")
+    extra_str = (" | " + " · ".join(extras)) if extras else ""
+
+    model_label = f"({provider}) {model}" if provider else model
+    if reasoning_effort and reasoning_effort != "none":
+        model_label = f"{model_label} · {reasoning_effort}"
+
     # Plan windows replace cost: subscription turns are never billed per token.
     if usage_limits:
         cost_str = format_usage_limits(usage_limits)
         status = (
-            f" {model} | Tokens: {total_tokens:,} "
-            f"(In: {input_tokens:,} / Out: {output_tokens:,}){cost_str} "
+            f" {model_label} | Tokens: {total_tokens:,} "
+            f"(In: {input_tokens:,} / Out: {output_tokens:,}){extra_str}{cost_str} "
         )
         _print_right_aligned(status, columns)
         return
@@ -376,7 +421,10 @@ def print_status_bar(model, input_tokens, output_tokens, usage_limits=None):
         else:
             cost_str = f" | ~${total_cost:.4f}" if total_cost > 0 else " | Free"
 
-    status = f" {model} | Tokens: {total_tokens:,} (In: {input_tokens:,} / Out: {output_tokens:,}){cost_str} "
+    status = (
+        f" {model_label} | Tokens: {total_tokens:,} "
+        f"(In: {input_tokens:,} / Out: {output_tokens:,}){extra_str}{cost_str} "
+    )
     _print_right_aligned(status, columns)
 
 

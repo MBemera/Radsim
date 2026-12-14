@@ -173,7 +173,109 @@ Environment variables:
         "--yes",
         "-y",
         action="store_true",
-        help="Auto-confirm routine project actions; refuse unsafe or unclassified shell/test requests",
+        help="Auto-confirm actions without prompting",
+    )
+
+    parser.add_argument(
+        "--direct",
+        "--yolo",
+        action="store_true",
+        help="Run in Pi-style direct mode (full shell & filesystem access, no prompts — default)",
+    )
+
+    parser.add_argument(
+        "--safe",
+        "--confirm",
+        action="store_true",
+        help="Run in confirmation-prompted safe mode (CWD-scoped, confirms writes/shell)",
+    )
+
+    parser.add_argument(
+        "--thinking",
+        help="Set thinking/reasoning effort (off, minimal, low, medium, high, xhigh, max)",
+    )
+
+    parser.add_argument(
+        "--continue",
+        "-c",
+        dest="continue_session",
+        action="store_true",
+        help="Continue the most recent saved session for the current directory",
+    )
+
+    parser.add_argument(
+        "--resume",
+        "-r",
+        action="store_true",
+        help="Pick a saved session to resume",
+    )
+
+    parser.add_argument(
+        "--session",
+        help="Resume a saved session by full/partial ID or file path",
+    )
+
+    parser.add_argument(
+        "--print",
+        dest="print_mode",
+        action="store_true",
+        help="Non-interactive print mode: process prompt and exit",
+    )
+
+    parser.add_argument(
+        "--interactive",
+        "-i",
+        action="store_true",
+        help="Start interactive mode even when an initial prompt is given",
+    )
+
+    parser.add_argument(
+        "--skill",
+        action="append",
+        default=[],
+        help="Load an extra SKILL.md file or skill directory (can be repeated)",
+    )
+
+    parser.add_argument(
+        "--no-skills",
+        "-ns",
+        action="store_true",
+        help="Disable Agent Skills discovery and loading",
+    )
+
+    parser.add_argument(
+        "--no-context-files",
+        "-nc",
+        action="store_true",
+        help="Disable AGENTS.md, CLAUDE.md, and RADSIM.md loading",
+    )
+
+    parser.add_argument(
+        "--quiet",
+        "-q",
+        action="store_true",
+        help="Use compact Pi-style startup header",
+    )
+
+    parser.add_argument(
+        "--banner",
+        action="store_true",
+        help="Show the full animated RadSim startup banner",
+    )
+
+    parser.add_argument(
+        "--preview-banner",
+        action="store_true",
+        help="Play the Ghostty TrueColor RadSim logo animation and exit",
+    )
+
+    parser.add_argument(
+        "--list-models",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="SEARCH",
+        help="List available models (with optional substring search) and exit",
     )
 
     parser.add_argument(
@@ -222,21 +324,26 @@ Environment variables:
     return parser.parse_args()
 
 
-def _run_single_shot_mode(config, prompt, context_file):
+def _run_single_shot_mode(config, prompt, context_file, *, session_data=None):
     """Import the agent runtime only when single-shot mode is used."""
     from .agent import run_single_shot
     from .output import print_agent_response
 
-    response = run_single_shot(config, prompt, context_file)
+    response = run_single_shot(config, prompt, context_file, session_data=session_data)
     if not config.stream:
         print_agent_response(response)
 
 
-def _run_interactive_mode(config, context_file):
+def _run_interactive_mode(config, context_file, *, session_data=None, initial_prompt=None):
     """Import the agent runtime only when interactive mode is used."""
     from .agent import run_interactive
 
-    run_interactive(config, context_file)
+    run_interactive(
+        config,
+        context_file,
+        session_data=session_data,
+        initial_prompt=initial_prompt,
+    )
 
 
 def _persist_explicit_model_selection(args, config):
@@ -247,6 +354,131 @@ def _persist_explicit_model_selection(args, config):
     from .config import save_last_model_selection
 
     save_last_model_selection(config.provider, config.model)
+
+
+def _handle_omarchy_subcommand() -> int | None:
+    """Handle `radsim omarchy [status|setup|launcher]`."""
+    if len(sys.argv) < 2 or sys.argv[1] != "omarchy":
+        return None
+
+    import shutil
+
+    from .agent_config import get_agent_config_manager
+    from .omarchy import (
+        discover_agent_skills,
+        install_omarchy_launcher,
+        is_omarchy,
+        load_omarchy_colors,
+        omarchy_theme_name,
+        read_global_agents_md,
+    )
+    from .theme import (
+        load_active_palette_name,
+        save_animation_level,
+        save_palette_selection,
+        save_quiet_startup,
+    )
+
+    action = sys.argv[2].lower() if len(sys.argv) >= 3 else "status"
+
+    if action in ("setup", "launcher"):
+        desktop_path = install_omarchy_launcher()
+        if action == "setup":
+            if is_omarchy() and load_omarchy_colors():
+                save_palette_selection("omarchy")
+            save_quiet_startup(False)
+            save_animation_level("full")
+            get_agent_config_manager().set_security_level("direct")
+            print(
+                "  ok RadSim configured for Omarchy "
+                "(direct mode, live Omarchy theme, full Ghostty banner animation)"
+            )
+        print(f"  ok Desktop launcher installed: {desktop_path}")
+        return 0
+
+    if action == "status":
+        detected = is_omarchy()
+        theme = omarchy_theme_name() or "(none)"
+        colors = load_omarchy_colors()
+        skills = discover_agent_skills()
+        has_global_agents = bool(read_global_agents_md())
+        print(f"  Omarchy detected:    {'yes' if detected else 'no'}")
+        print(f"  Active system theme: {theme} ({'loaded' if colors else 'unavailable'})")
+        print(f"  RadSim palette:      {load_active_palette_name()}")
+        print(f"  Security level:      {get_agent_config_manager().get('security_level', 'direct')}")
+        print(f"  Discovered skills:   {len(skills)}")
+        print(f"  Global AGENTS.md:    {'loaded' if has_global_agents else 'empty/none'}")
+        print(f"  Wayland clipboard:   {'wl-copy' if shutil.which('wl-copy') else 'unavailable'}")
+        print(f"  Linux sandbox:       {'bwrap' if shutil.which('bwrap') else 'unavailable'}")
+        print(f"  Sleep inhibit:       {'systemd-inhibit' if shutil.which('systemd-inhibit') else 'unavailable'}")
+        return 0
+
+    print("Usage: radsim omarchy [status|setup|launcher]")
+    return 1
+
+
+def _handle_list_models(args) -> int:
+    """Print available models for the chosen provider (filtered by optional search)."""
+    from .config import PROVIDER_MODELS, resolve_provider
+
+    provider = resolve_provider(args.provider)
+    search = (args.list_models or "").strip().lower()
+    if provider == "chatgpt":
+        from .codex_cli import run_account_command
+
+        return run_account_command("models")
+
+    models = PROVIDER_MODELS.get(provider, [])
+    if provider == "openrouter":
+        try:
+            from .openrouter_models import list_selectable_models
+
+            live = list_selectable_models()
+            if live:
+                models = [(m["id"], m.get("name") or m["id"]) for m in live]
+        except Exception:
+            pass
+
+    matched = [
+        (mid, label)
+        for mid, label in models
+        if not search or search in mid.lower() or search in label.lower()
+    ]
+    print(f"Models for {provider} ({len(matched)}):")
+    for mid, label in matched:
+        print(f"  {mid:<42} {label}")
+    return 0
+
+
+def _resolve_requested_session(args):
+    """Resolve --session, --continue, or --resume into a saved session dict."""
+    from .sessions import latest_session_for_cwd, list_sessions, load_session
+
+    if args.session:
+        loaded = load_session(args.session)
+        if loaded is None:
+            print(f"  warning: Session '{args.session}' not found.")
+        return loaded
+    if args.continue_session:
+        loaded = latest_session_for_cwd()
+        if loaded is None:
+            print("  No previous session found for this directory; starting fresh.")
+        return loaded
+    if args.resume:
+        sessions = list_sessions(limit=15)
+        if not sessions:
+            print("  No saved sessions found; starting fresh.")
+            return None
+        from .menu import interactive_menu
+
+        options = [
+            (s["id"], f"{s['id']}  {s.get('title', '(untitled)')[:52]}")
+            for s in sessions
+        ]
+        chosen = interactive_menu("RESUME SESSION", options)
+        if chosen:
+            return load_session(chosen)
+    return None
 
 
 def _handle_login_subcommand() -> int | None:
@@ -323,11 +555,36 @@ def main():
     install_process_handlers()
     configure_logging()
 
+    omarchy_exit = _handle_omarchy_subcommand()
+    if omarchy_exit is not None:
+        sys.exit(omarchy_exit)
+
     login_exit = _handle_login_subcommand()
     if login_exit is not None:
         sys.exit(login_exit)
 
     args = parse_arguments()
+
+    if args.preview_banner:
+        from .agent_config import get_agent_config_manager
+        from .config import DEFAULT_MODELS, resolve_provider
+        from .omarchy import discover_agent_skills
+        from .output import print_boot_sequence
+
+        provider = resolve_provider(args.provider)
+        model = args.model or DEFAULT_MODELS.get(provider, "z-ai/glm-5.3")
+        print_boot_sequence(
+            provider,
+            model,
+            animated=True,
+            reasoning_effort=args.thinking or "medium",
+            security_level=get_agent_config_manager().get("security_level", "direct"),
+            skill_count=len(discover_agent_skills()),
+        )
+        sys.exit(0)
+
+    if args.list_models is not None:
+        sys.exit(_handle_list_models(args))
 
     from .access_control import check_access_on_startup
     from .config import load_config
@@ -354,15 +611,23 @@ def main():
     if not check_access_on_startup():
         sys.exit(1)
 
+    quiet_startup = True if args.quiet else (False if args.banner else None)
+
     # Load configuration
     try:
         config = load_config(
             provider_override=args.provider,
             api_key_override=args.api_key,
             model_override=args.model,
-            auto_confirm=args.yes,
+            auto_confirm=args.yes or args.direct,
             verbose=args.verbose,
             stream=not args.no_stream,
+            safe_mode=args.safe,
+            reasoning_effort_override=args.thinking,
+            quiet_startup=quiet_startup,
+            no_skills=args.no_skills,
+            no_context_files=args.no_context_files,
+            extra_skill_paths=tuple(args.skill or ()),
         )
     except ValueError as error:
         print_error(str(error))
@@ -404,10 +669,12 @@ def main():
         except Exception:
             pass  # Never let update check break startup
 
+    session_data = _resolve_requested_session(args)
+
     # Run in appropriate mode (CLI)
-    if args.prompt:
+    if args.prompt and not args.interactive:
         try:
-            _run_single_shot_mode(config, args.prompt, args.context_file)
+            _run_single_shot_mode(config, args.prompt, args.context_file, session_data=session_data)
         except KeyboardInterrupt:
             print("\nCancelled.")
             sys.exit(130)
@@ -416,7 +683,12 @@ def main():
             sys.exit(1)
     else:
         try:
-            _run_interactive_mode(config, args.context_file)
+            _run_interactive_mode(
+                config,
+                args.context_file,
+                session_data=session_data,
+                initial_prompt=args.prompt if args.interactive else None,
+            )
         except KeyboardInterrupt:
             print("\nGoodbye!")
             sys.exit(130)

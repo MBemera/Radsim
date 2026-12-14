@@ -232,7 +232,27 @@ print_pipx_help() {
 # Install
 # ---------------------------------------------------------------------------
 
+install_with_uv() {
+    command -v uv >/dev/null 2>&1 || return 1
+    say_info "Installing RadSim with uv..."
+    if [[ -f "./pyproject.toml" ]] && grep -q 'name = "radsimcli"' "./pyproject.toml" 2>/dev/null; then
+        uv tool install --force -e . && say_ok "RadSim installed from local checkout via uv" && return 0
+    else
+        uv tool install --force "$PACKAGE_NAME" && say_ok "RadSim installed via uv" && return 0
+    fi
+    return 1
+}
+
 install_radsim() {
+    if install_with_uv; then
+        return 0
+    fi
+
+    if ! ensure_pipx; then
+        print_pipx_help
+        return 1
+    fi
+
     say_info "Installing RadSim with pipx..."
 
     # $PIPX_CMD may be "pipx" or "python3 -m pipx"; word-splitting is intended.
@@ -286,6 +306,12 @@ verify_and_report() {
         echo "     radsim"
     fi
 
+    if [[ -d "/usr/share/omarchy" || -d "$HOME/.local/state/omarchy" ]]; then
+        echo ""
+        echo "  Omarchy detected! Run 'radsim omarchy setup' to install the"
+        echo "  desktop launcher and sync the live Omarchy system theme."
+    fi
+
     echo ""
     echo "  On first run, RadSim guides you through setup"
     echo "  (provider selection, API key, preferences)."
@@ -302,16 +328,10 @@ main() {
 
     require_python
 
-    if ! ensure_pipx; then
-        print_pipx_help
-        exit 1
-    fi
-
     handle_existing_config
 
     if ! install_radsim; then
         say_err "Installation failed."
-        print_pipx_help
         exit 1
     fi
 

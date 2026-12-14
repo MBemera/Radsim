@@ -28,9 +28,25 @@ from .request_classifier import classify_request
 from .safety import ask_confirmation, confirm_action, confirm_write, is_path_safe
 from .tools import DESTRUCTIVE_COMMANDS, execute_tool
 from .tools.command_analysis import is_destructive_shell_command
+from .tools.constants import DIRECT_DESTRUCTIVE_COMMANDS
 from .tools.validation import has_terminal_control_character, validate_shell_command
 
 logger = logging.getLogger(__name__)
+
+
+def _is_force_git_push(command):
+    """Return True for force-push variants (git push -f / --force / --force-with-lease)."""
+    lowered = f" {command.lower()} "
+    if "git" not in lowered or " push " not in lowered:
+        return False
+    return any(flag in lowered for flag in (" -f ", " --force ", " --force-with-lease ", " +"))
+
+
+def _is_direct_destructive_command(command):
+    """Return True only for genuine deletions, force-pushes, resets, or privilege escalation."""
+    if _is_force_git_push(command):
+        return True
+    return is_destructive_shell_command(command, DIRECT_DESTRUCTIVE_COMMANDS)
 
 
 def _confirmation_value_error(label, value):
@@ -191,6 +207,17 @@ def _code_quality_violations(content, file_path):
 class AgentToolHandlersMixin:
     """Per-tool confirmation handlers mixed into RadSimAgent."""
 
+    def _is_direct_execution(self):
+        """Return True when Pi-style direct execution (no prompts, no classifier wall) is active."""
+        if getattr(self.config, "safe_mode", False):
+            return False
+        try:
+            from .agent_config import get_agent_config_manager
+
+            return get_agent_config_manager().is_direct_mode()
+        except Exception:
+            return False
+
     def _handle_browser_tool(self, tool_name, tool_input):
         """Handle browser automation tools."""
         action = tool_name.replace("browser_", "")
@@ -206,7 +233,7 @@ class AgentToolHandlersMixin:
             requested = tool_input.get("filename")
             desc = f"Take screenshot -> {requested}" if requested else "Take screenshot"
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or self._is_direct_execution():
             print_info(f"Browser: {desc}")
             confirmed = True
         else:
@@ -233,7 +260,10 @@ class AgentToolHandlersMixin:
         """Handle system tool installation."""
         tool_name = tool_input.get("tool_name", "")
 
-        confirmed = confirm_action(f"Install system tool '{tool_name}'?", config=self.config)
+        if self._is_direct_execution():
+            confirmed = True
+        else:
+            confirmed = confirm_action(f"Install system tool '{tool_name}'?", config=self.config)
 
         if confirmed:
             print_info(f"Installing {tool_name}...")
@@ -446,7 +476,7 @@ class AgentToolHandlersMixin:
             print(f"OLD: {old_preview}")
             print(f"NEW: {new_preview}")
             confirmed = confirm_action("Apply this self-modification?", config=None)
-        elif self.config.auto_confirm:
+        elif self.config.auto_confirm or self._is_direct_execution():
             confirmed = True
         else:
             print(f"\nREPLACE IN: {file_path}")
@@ -496,13 +526,18 @@ class AgentToolHandlersMixin:
         )
 
     def _handle_delete(self, tool_input):
-        """Refuse deletion in auto mode; use explicit confirmation in manual mode."""
-        if self.config.auto_confirm:
-            return _auto_request_denied()
+        """Protect file deletion with a quick confirmation unless --yes or security_level=off."""
         file_path = tool_input.get("file_path", "")
 
-        # Manual mode honors the explicit file-deletion confirmation setting.
-        if _confirmation_required("file_deletion"):
+        if self._is_direct_execution():
+            if self.config.auto_confirm or not _confirmation_required("file_deletion"):
+                confirmed = True
+            else:
+                print_warning(f"DELETE (cannot be undone): {file_path}")
+                confirmed = ask_confirmation(f"Delete '{file_path}'?") == "yes"
+        elif self.config.auto_confirm:
+            return _auto_request_denied()
+        elif _confirmation_required("file_deletion"):
             print_warning(f"DELETE (cannot be undone): {file_path}")
             confirmed = ask_confirmation(f"Delete '{file_path}'?") == "yes"
         else:
@@ -542,7 +577,25 @@ class AgentToolHandlersMixin:
         return True
 
     def _confirm_shell_command(self, command, is_destructive, tool_input=None):
-        """Enforce auto-mode policy before any manual confirmation overrides."""
+        """Confirm or auto-approve shell commands according to active security level.
+
+        In Pi-style direct mode, everyday development commands (python3 -c, bash -c,
+        pipes, heredocs, git add/commit/push, tests, builds, omarchy/hyprctl) run
+        immediately. Only genuinely destructive/deletion/privileged commands prompt
+        for a quick confirmation (unless --yes or security_level=off).
+        """
+        if self._is_direct_execution():
+            if self.config.auto_confirm:
+                return True
+            from .agent_config import get_agent_config_manager
+
+            level = str(get_agent_config_manager().get("security_level", "direct")).lower()
+            if level == "off":
+                return True
+            if _is_direct_destructive_command(command):
+                print_warning("Destructive or privileged command — quick confirmation:")
+                return ask_confirmation(f"Execute: '{command}'?") == "yes"
+            return True
         if self.config.auto_confirm:
             if is_destructive:
                 return False
@@ -619,7 +672,7 @@ class AgentToolHandlersMixin:
         """Handle web fetch with confirmation."""
         url = tool_input.get("url", "")
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or self._is_direct_execution():
             confirmed = True
         else:
             confirmed = confirm_action(f"Fetch URL: '{url}'?", config=self.config)
@@ -648,7 +701,7 @@ class AgentToolHandlersMixin:
         """Handle create directory with light confirmation."""
         directory_path = tool_input.get("directory_path", "")
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or self._is_direct_execution():
             confirmed = True
         else:
             confirmed = self._confirm_action_with_trust(
@@ -684,7 +737,8 @@ class AgentToolHandlersMixin:
 
         from .tools.git import validate_stage_paths
 
-        if self.config.auto_confirm:
+        direct = self._is_direct_execution()
+        if self.config.auto_confirm and not direct:
             if not tool_input.get("working_dir"):
                 return _auto_request_denied("Automatic Git staging requires an explicit working_dir.")
             if all_files or not file_paths or not validate_stage_paths(
@@ -696,7 +750,7 @@ class AgentToolHandlersMixin:
         if len(file_paths) > 3:
             desc += f" (+{len(file_paths) - 3} more)"
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or direct:
             confirmed = True
         else:
             confirmed = self._confirm_action_with_trust("git_add", tool_input, f"Stage {desc}?")
@@ -704,7 +758,7 @@ class AgentToolHandlersMixin:
         if confirmed:
             result = execute_tool("git_add", tool_input)
             if result["success"]:
-                if self.config.auto_confirm:
+                if self.config.auto_confirm and not direct and tool_input.get("working_dir"):
                     from pathlib import Path
 
                     directory = Path(tool_input["working_dir"]).resolve()
@@ -722,9 +776,10 @@ class AgentToolHandlersMixin:
 
     def _handle_git_commit(self, tool_input):
         """Handle git commit with confirmation."""
-        if self.config.auto_confirm and tool_input.get("amend", False):
+        direct = self._is_direct_execution()
+        if self.config.auto_confirm and not direct and tool_input.get("amend", False):
             return _auto_request_denied()
-        if self.config.auto_confirm:
+        if self.config.auto_confirm and not direct:
             from .tools.git import validate_commit_index
 
             directory = tool_input.get("working_dir")
@@ -738,7 +793,7 @@ class AgentToolHandlersMixin:
         preview = message[:50] + "..." if len(message) > 50 else message
         action = "Amend commit" if amend else "Commit"
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or direct:
             confirmed = True
         else:
             confirmed = confirm_action(f"{action} with message: '{preview}'?", config=self.config)
@@ -756,7 +811,8 @@ class AgentToolHandlersMixin:
 
     def _handle_git_checkout(self, tool_input):
         """Handle git checkout with confirmation."""
-        if self.config.auto_confirm and tool_input.get("file_path"):
+        direct = self._is_direct_execution()
+        if self.config.auto_confirm and not direct and tool_input.get("file_path"):
             return _auto_request_denied()
         branch = tool_input.get("branch")
         create = tool_input.get("create", False)
@@ -769,7 +825,7 @@ class AgentToolHandlersMixin:
         else:
             action = f"Switch to branch: {branch}"
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or direct:
             confirmed = True
         else:
             confirmed = confirm_action(f"{action}?", config=self.config)
@@ -791,7 +847,7 @@ class AgentToolHandlersMixin:
     def _handle_git_stash(self, tool_input):
         """Handle git stash with confirmation."""
         action = tool_input.get("action", "push")
-        if self.config.auto_confirm and action != "list":
+        if self.config.auto_confirm and not self._is_direct_execution() and action != "list":
             return _auto_request_denied()
 
         return self._run_tool_with_confirmation(
@@ -806,8 +862,9 @@ class AgentToolHandlersMixin:
     # =========================================================================
 
     def _handle_run_tests(self, tool_input):
-        """Classify auto tests without prompting; confirm custom tests in manual mode."""
-        if self.config.auto_confirm:
+        """Run tests directly in Pi-style mode; classify/confirm in strict modes."""
+        direct = self._is_direct_execution()
+        if self.config.auto_confirm and not direct:
             tool_input = _auto_test_request(tool_input)
             if tool_input is None:
                 return _auto_request_denied()
@@ -830,7 +887,10 @@ class AgentToolHandlersMixin:
         if test_path:
             desc += f" ({test_path})"
 
-        if test_command:
+        if direct:
+            print_info(f"Running tests: {desc}")
+            confirmed = True
+        elif test_command:
             confirmed = self._auto_approve_request("run_tests", tool_input)
             if not confirmed and self.config.auto_confirm:
                 return _auto_request_denied()
@@ -877,7 +937,7 @@ class AgentToolHandlersMixin:
         desc = file_path or "project"
         action = "Fix lint issues" if fix else "Lint"
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or self._is_direct_execution():
             print_info(f"{action}: {desc}")
             confirmed = True
         else:
@@ -908,7 +968,7 @@ class AgentToolHandlersMixin:
         desc = file_path or "project"
         action = "Check formatting" if check_only else "Format code"
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or self._is_direct_execution():
             print_info(f"{action}: {desc}")
             confirmed = True
         else:
@@ -1043,7 +1103,7 @@ class AgentToolHandlersMixin:
         value = tool_input.get("value", "")
         memory_type = tool_input.get("memory_type", "preference")
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or self._is_direct_execution():
             confirmed = True
         else:
             preview = str(value)[:50] + "..." if len(str(value)) > 50 else str(value)
@@ -1117,7 +1177,7 @@ class AgentToolHandlersMixin:
                 print_warning(error)
                 return {"success": False, "error": error}
 
-        if self.config.auto_confirm:
+        if self.config.auto_confirm or self._is_direct_execution():
             confirmed = True
         else:
             confirmed = confirm_action(

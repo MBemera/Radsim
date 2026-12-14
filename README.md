@@ -13,7 +13,7 @@ sits on your machine, calls a model over the network, and sends back tool
 results until the task is done.
 
 It works on Python 3.10+, macOS, Linux, and Windows. The current version on
-this branch is `1.7.1`.
+this branch is `1.8.0`.
 
 ## Why RadSim exists
 
@@ -45,22 +45,28 @@ revoke the API key, RadSim stops working — there's nowhere else for it to go.
 2. RadSim sends three things to your provider: the conversation so far, a
    system prompt, and the list of tool definitions the model is allowed to call.
 3. The model replies with text, with tool calls, or both.
-4. For each tool call, RadSim either runs it immediately (read-only operations)
-   or asks you to confirm (anything that mutates state).
+4. For each tool call, RadSim runs it directly in **direct mode** (the Pi-style
+   default) — or asks for confirmation when you opt into `/safe` (`--safe`) mode.
 5. The tool result goes back to the model.
 6. Steps 3–5 repeat until the model has nothing left to do or you stop the loop
    with `Ctrl+C` / `/kill`.
 
 Two design choices fall out of this:
 
-- **The model never executes code directly.** Everything that touches your
-  machine goes through a named tool with a defined schema. That's what lets
-  RadSim show you a diff before writing a file, or a command before running it.
+- **Direct by default, guardrails on demand.** Out of the box RadSim stays out
+  of your way like `pi`: full POSIX shell syntax (`$VAR`, `$(...)`, heredocs,
+  pipes, loops, inline scripts), full filesystem access (including `~/.config`,
+  `~/.agents/skills`, and sibling repos), and direct tool execution without
+  repetitive approval prompts. Catastrophic commands (`rm -rf /`, `mkfs`, raw
+  disk wipes) and `~/.radsim/.env` stay protected. Want classic confirmation
+  prompts and CWD confinement? Run `radsim --safe` or `/safe` anytime.
 
-- **Confirmations are policy, not friction.** The model can request a destructive
-  action, but you decide whether it happens. Trust patterns are learned per
-  action type so the prompts get less chatty over time without removing the
-  guardrail.
+- **Native Omarchy Linux support.** On [Omarchy](https://omarchy.org/), RadSim
+  automatically follows your active Omarchy desktop theme (`colors.toml`),
+  uses a crisp compact startup header and status footer (context %, `tok/s`),
+  loads shared `~/.agents/AGENTS.md` instructions and `~/.agents/skills/*/SKILL.md`
+  skills, and uses `systemd-inhibit`, `wl-copy`, and optional `bwrap` sandboxing.
+  Run `radsim omarchy setup` to install the Omarchy desktop launcher and sync defaults.
 
 ## Why OpenRouter is the default provider
 
@@ -159,9 +165,14 @@ python3 -m pipx ensurepath
 python3 -m pipx install radsimcli
 ```
 
-### Arch / Manjaro
+### Arch / Manjaro / Omarchy
 
 ```bash
+# With uv (recommended on Omarchy / Arch)
+uv tool install radsimcli
+radsim omarchy setup
+
+# Or with pipx
 sudo pacman -S python-pipx
 pipx ensurepath
 pipx install radsimcli
@@ -255,15 +266,26 @@ Run `radsim` with no arguments. The setup wizard asks for:
 You can re-enter the wizard at any time with `radsim --setup`. Once configured:
 
 ```bash
-# Interactive mode
+# Interactive mode (Pi-style direct mode by default)
 radsim
 
-# One-shot mode
-radsim "Find the failing tests and explain the cause"
-radsim "Add input validation to the API handler"
+# Continue the most recent session for this directory, or pick one to resume
+radsim -c
+radsim -r
 
-# Skip confirmation prompts (use deliberately)
-radsim --yes "Format the project and fix lint errors"
+# One-shot mode (supports @file mentions and --thinking)
+radsim "Review @src/main.py and fix the failing tests"
+radsim --thinking high "Add input validation to the API handler"
+
+# Start interactive mode seeded with an initial prompt
+radsim -i "Inspect the repo and summarize the architecture"
+
+# Opt into classic confirmation-prompted safe mode (CWD-scoped)
+radsim --safe
+
+# Check Omarchy integration status or install desktop launcher
+radsim omarchy status
+radsim omarchy setup
 ```
 
 ## Using a ChatGPT subscription instead of an API key

@@ -90,6 +90,17 @@ TOOL_HANDLERS = {
 class AgentPolicyMixin:
     """Permission checks and generic tool execution policy."""
 
+    def _is_direct_execution(self):
+        """Return True when Pi-style direct execution (no prompts, no classifier wall) is active."""
+        if getattr(self.config, "safe_mode", False):
+            return False
+        try:
+            from .agent_config import get_agent_config_manager
+
+            return get_agent_config_manager().is_direct_mode()
+        except Exception:
+            return False
+
     def _run_tool_with_confirmation(
         self,
         tool_name,
@@ -101,7 +112,7 @@ class AgentPolicyMixin:
         error_message=None,
     ):
         """Execute a tool with optional confirmation and spinner."""
-        if self.config.auto_confirm and not force_confirm:
+        if (self.config.auto_confirm or self._is_direct_execution()) and not force_confirm:
             confirmed = True
         elif force_confirm:
             confirmed = confirm_action(f"{description}?", config=None)
@@ -180,7 +191,7 @@ class AgentPolicyMixin:
 
     def _execute_mcp_tool(self, tool_name, tool_input):
         """Confirm and execute an MCP tool with a live tool-event line."""
-        if not self.config.auto_confirm:
+        if not self.config.auto_confirm and not self._is_direct_execution():
             params_preview = json.dumps(tool_input, indent=2)[:200]
             if not confirm_action(f"Execute MCP tool: {tool_name}?\n  {params_preview}"):
                 return {
@@ -360,9 +371,10 @@ class AgentPolicyMixin:
             return result
 
         if tool_name in READ_ONLY_TOOLS:
-            protected = self._protected_read_targets(tool_name, tool_input)
-            if protected:
-                return self._confirm_protected_read(tool_name, tool_input, protected)
+            if not self._is_direct_execution():
+                protected = self._protected_read_targets(tool_name, tool_input)
+                if protected:
+                    return self._confirm_protected_read(tool_name, tool_input, protected)
             return execute_tool(tool_name, tool_input)
 
         if self._mcp_manager and self._mcp_manager.is_mcp_tool(tool_name):

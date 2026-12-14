@@ -311,21 +311,15 @@ class ProjectMemory(BaseMemory):
         return self._save_json(self.json_file, self.data)
 
     def read_agents_md(self) -> str:
-        """Read project context: top-level RADSIM.md plus .radsim/agents.md.
+        """Read project context: AGENTS.md, CLAUDE.md, RADSIM.md, and .radsim/agents.md.
 
-        RADSIM.md is the user-authored project brief (like a README for
-        the agent); agents.md is RadSim's own project memory. Both are
-        untrusted input and size-capped by the prompt builder.
+        Follows the shared Omarchy / Pi / Claude Code convention so project
+        instruction files are picked up automatically without duplication.
         """
-        parts = []
-        for candidate in (self.project_dir / "RADSIM.md", self.agents_file):
-            if not candidate.exists():
-                continue
-            try:
-                parts.append(candidate.read_text())
-            except OSError:
-                continue
-        return "\n\n".join(parts)
+        from .omarchy import read_project_context_files
+
+        entries = read_project_context_files(self.project_dir)
+        return "\n\n".join(content for _path, content in entries)
 
 
 class SessionMemory(BaseMemory):

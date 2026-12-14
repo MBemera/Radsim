@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "radsimcli"
-version = "1.7.1"
+version = "1.8.0"
 description = "RadSim - Radically Simple Code Generator"
 readme = "README.md"
 license = "MIT"
@@ -108,6 +108,9 @@ known-first-party = ["radsim"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = "test_*.py"
+markers = [
+    "production_defaults: test against the real production Pi-style direct defaults",
+]
 
 [tool.mutmut]
 source_paths = ["radsim"]

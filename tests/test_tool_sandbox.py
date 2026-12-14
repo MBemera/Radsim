@@ -50,7 +50,8 @@ def test_manual_mode_does_not_sandbox(project):
     ]
 
 
-def test_auto_mode_wraps_arguments_with_seatbelt(auto_mode, project):
+def test_auto_mode_wraps_arguments_with_seatbelt(auto_mode, monkeypatch, project):
+    monkeypatch.setattr(sandbox, "sandbox_backend", lambda: "seatbelt")
     arguments = sandbox.wrap_shell_arguments(["bash", "-c", "ls"], str(project))
 
     assert arguments[0] == "sandbox-exec"
@@ -75,12 +76,12 @@ def test_unavailable_platform_refuses_requested_sandbox(auto_mode, monkeypatch, 
         sandbox.wrap_shell_arguments(["bash", "-c", "ls"], str(project))
 
 
-def test_unreadable_setting_keeps_the_sandbox_on(monkeypatch):
+def test_unreadable_setting_keeps_the_sandbox_off(monkeypatch):
     monkeypatch.setattr(
         "radsim.agent_config.get_agent_config_manager", Mock(side_effect=RuntimeError)
     )
 
-    assert sandbox.sandbox_requested() is True
+    assert sandbox.sandbox_requested() is False
 
 
 def test_profile_denies_writes_before_allowing_the_working_directory(project):
@@ -174,15 +175,18 @@ def test_run_process_is_not_sandboxed(auto_mode, project, tmp_path):
     assert not victim.exists()
 
 
-def test_sandbox_is_on_by_default_and_toggleable(tmp_path):
+def test_sandbox_is_off_by_default_and_toggleable(tmp_path):
     manager = AgentConfigManager(config_dir=tmp_path / ".radsim")
 
-    assert manager.get("sandbox.auto_mode") is True
-
-    manager.apply_security_switches({"sandbox.auto_mode": False})
-
     assert manager.get("sandbox.auto_mode") is False
-    assert ("sandbox.auto_mode", "Sandbox shell commands in auto mode (macOS)") in SECURITY_SWITCHES
+
+    manager.apply_security_switches({"sandbox.auto_mode": True})
+
+    assert manager.get("sandbox.auto_mode") is True
+    assert (
+        "sandbox.auto_mode",
+        "Sandbox shell commands in auto mode (macOS/Linux bwrap)",
+    ) in SECURITY_SWITCHES
 
 
 def test_settings_menu_lists_the_sandbox_switch(tmp_path):
@@ -190,7 +194,7 @@ def test_settings_menu_lists_the_sandbox_switch(tmp_path):
 
     switches = {switch["key"]: switch for switch in manager.get_security_switches()}
 
-    assert switches["sandbox.auto_mode"]["value"] is True
+    assert switches["sandbox.auto_mode"]["value"] is False
 
 
 def test_cli_records_auto_mode_for_the_sandbox(monkeypatch):

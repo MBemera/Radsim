@@ -19,7 +19,7 @@ def test_modes_output_snapshot(capsys):
         "  ────────────────────────────────────────────────────────────\n"
         "  teach         OFF       /t, Shift+T     Explain code like a tutor while completing tasks\n"
         "  verbose       OFF       /v              Show detailed tool execution info\n"
-        "  awake         OFF       /awake          Prevent macOS sleep (display, idle, system)\n"
+        "  awake         OFF       /awake          Prevent system sleep (macOS caffeinate / Linux systemd-inhibit)\n"
         "\n"
         "  Toggle with: /teach or Shift+T (in supported terminals)\n"
         "\n"

@@ -83,7 +83,19 @@ class CommandPolicy:
         Returns:
             Tuple of (is_blocked, reason). is_blocked=True means command is forbidden.
         """
-        catastrophic_reason = command_analysis.catastrophic_shell_reason(command, powershell_context)
+        strict = True
+        try:
+            self._get_config()
+            if self._config_manager is not None and hasattr(
+                self._config_manager, "strict_shell_validation"
+            ):
+                strict = self._config_manager.strict_shell_validation()
+        except Exception:
+            strict = True
+
+        catastrophic_reason = command_analysis.catastrophic_shell_reason(
+            command, powershell_context, strict=strict
+        )
         if catastrophic_reason:
             return True, f"BLOCKED: {catastrophic_reason}"
 

@@ -5,6 +5,7 @@ Modes are NOT persistent - they reset on session end.
 """
 
 import platform
+import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -56,7 +57,7 @@ class ModeManager:
         self.register(
             Mode(
                 name="awake",
-                description="Prevent macOS sleep (display, idle, system)",
+                description="Prevent system sleep (macOS caffeinate / Linux systemd-inhibit)",
                 shortcut="/awake",
                 prompt_addition="",
                 on_activate=_start_caffeinate,
@@ -135,9 +136,21 @@ _caffeinate_process = None
 
 
 def _start_caffeinate():
-    """Start caffeinate to prevent macOS sleep."""
+    """Prevent system sleep on macOS (caffeinate) or Linux/Omarchy (systemd-inhibit)."""
     global _caffeinate_process
-    if platform.system() != "Darwin":
+    system = platform.system()
+    if system == "Darwin":
+        cmd = ["caffeinate", "-dims"]
+    elif system == "Linux" and shutil.which("systemd-inhibit"):
+        cmd = [
+            "systemd-inhibit",
+            "--what=idle:sleep",
+            "--who=RadSim",
+            "--why=RadSim awake mode",
+            "sleep",
+            "infinity",
+        ]
+    else:
         return
     # Check if existing process died and needs restart
     if _caffeinate_process is not None:
@@ -147,7 +160,7 @@ def _start_caffeinate():
             return  # Already running
     try:
         _caffeinate_process = subprocess.Popen(
-            ["caffeinate", "-dims"],
+            cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
