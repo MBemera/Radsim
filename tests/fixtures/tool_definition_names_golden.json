@@ -70,5 +70,10 @@
   "multi_edit",
   "add_tool",
   "list_custom_tools",
-  "remove_tool"
+  "remove_tool",
+  "runpod_list_gpus",
+  "runpod_list_pods",
+  "runpod_create_pod",
+  "runpod_manage_pod",
+  "runpod_exec"
 ]

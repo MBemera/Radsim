@@ -44,12 +44,8 @@ class RadSimAgent(
 
     def __init__(self, config, context_file=None):
         self.config = config
-        self.client = create_client(
-            config.provider,
-            config.api_key,
-            config.model,
-            reasoning_effort=getattr(config, "reasoning_effort", None),
-        )
+        self._client = None
+        self._client_lock = threading.Lock()
         self.messages = []
         self.session_id = None
         prompt_kwargs = {}
@@ -139,6 +135,38 @@ class RadSimAgent(
 
         if context_file:
             self.load_initial_context(context_file)
+
+    @property
+    def client(self):
+        """Lazily construct the provider SDK client on first use (thread-safe)."""
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    self._client = create_client(
+                        self.config.provider,
+                        self.config.api_key,
+                        self.config.model,
+                        reasoning_effort=getattr(self.config, "reasoning_effort", None),
+                    )
+        return self._client
+
+    @client.setter
+    def client(self, value):
+        with self._client_lock:
+            self._client = value
+
+    def warm_client_async(self):
+        """Pre-import and construct the provider SDK client in a background thread."""
+        if self._client is not None:
+            return
+
+        def _warm():
+            try:
+                _ = self.client
+            except Exception:
+                logger.debug("Background client warmup deferred to first request", exc_info=True)
+
+        threading.Thread(target=_warm, name="radsim-client-warm", daemon=True).start()
 
     def start_telegram_processor(self):
         """Start a background thread that auto-processes incoming Telegram messages.

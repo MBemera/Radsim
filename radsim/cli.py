@@ -153,8 +153,8 @@ Environment variables:
     parser.add_argument(
         "--provider",
         "-p",
-        choices=["openrouter", "openai", "claude", "chatgpt"],
-        help="Provider; chatgpt uses your subscription through Codex (default: openrouter)",
+        choices=["openrouter", "openai", "claude", "chatgpt", "runpod"],
+        help="Provider (openrouter, openai, claude, chatgpt, or runpod for self-hosted GPUs)",
     )
 
     parser.add_argument(
@@ -261,6 +261,12 @@ Environment variables:
         "--banner",
         action="store_true",
         help="Show the full animated RadSim startup banner",
+    )
+
+    parser.add_argument(
+        "--tasks",
+        action="store_true",
+        help="Open the right-side live task & activity bar on startup (toggle anytime with Ctrl+B or /tasks)",
     )
 
     parser.add_argument(
@@ -417,6 +423,125 @@ def _handle_omarchy_subcommand() -> int | None:
     return 1
 
 
+def _handle_runpod_subcommand() -> int | None:
+    """Handle `radsim runpod [status|gpus|pods|launch|connect|start|stop|terminate]`."""
+    if len(sys.argv) < 2 or sys.argv[1] != "runpod":
+        return None
+
+    from .runpod import (
+        DEFAULT_GPU_TYPE,
+        DEFAULT_RUNPOD_MODEL,
+        DEFAULT_RUNPOD_PORT,
+        RunPodError,
+        connect_pod,
+        create_pod,
+        discover_models,
+        list_gpu_types,
+        list_pods,
+        load_runpod_settings,
+        manage_pod,
+        resolve_runpod_api_key,
+        resolve_runpod_base_url,
+    )
+
+    sub = argparse.ArgumentParser(prog="radsim runpod")
+    sub.add_argument(
+        "action",
+        nargs="?",
+        default="status",
+        choices=["status", "gpus", "pods", "launch", "connect", "start", "stop", "terminate"],
+    )
+    sub.add_argument("target", nargs="?", help="Pod ID, endpoint:<id>, or OpenAI base URL")
+    sub.add_argument("--model", "-m", default=None, help="HuggingFace model ID to serve via vLLM")
+    sub.add_argument("--gpu", default=DEFAULT_GPU_TYPE, help="RunPod GPU type ID")
+    sub.add_argument("--gpu-count", type=int, default=1, help="Number of GPUs")
+    sub.add_argument("--name", default="radsim-gpu", help="Pod name for launch")
+    sub.add_argument("--image", default=None, help="Custom container image (default: vllm/vllm-openai)")
+    sub.add_argument("--port", type=int, default=DEFAULT_RUNPOD_PORT, help="Inference HTTP port")
+    sub.add_argument("--volume-gb", type=int, default=40, help="Persistent /workspace volume GB")
+    sub.add_argument("--min-vram", type=int, default=0, help="Minimum VRAM GB for `gpus`")
+    sub.add_argument("--vllm-args", default="", help="Extra args appended to vLLM")
+    sub_args = sub.parse_args(sys.argv[2:])
+
+    try:
+        if sub_args.action == "status":
+            has_key = bool(resolve_runpod_api_key())
+            base_url = resolve_runpod_base_url()
+            saved = load_runpod_settings()
+            live_models = discover_models(base_url) if base_url else []
+            print(f"  RunPod API key:  {'configured' if has_key else 'not set (run: radsim login runpod)'}")
+            print(f"  Inference URL:   {base_url or '(not connected — run: radsim runpod connect <pod_id>)'}")
+            print(f"  Saved model:     {saved.get('model') or '(auto)'}")
+            if live_models:
+                print(f"  Live GPU models: {', '.join(live_models)}")
+            return 0
+
+        if sub_args.action == "gpus":
+            gpus = list_gpu_types(min_vram_gb=sub_args.min_vram)
+            print(f"Available RunPod GPUs ({len(gpus)}):")
+            for gpu in gpus:
+                price = gpu["community_price_hr"] or gpu["secure_price_hr"]
+                price_str = f"${price:.2f}/hr" if isinstance(price, (int, float)) else "n/a"
+                print(f"  {gpu['id']:<38} {gpu['vram_gb']:>3} GB  {price_str}")
+            return 0
+
+        if sub_args.action == "pods":
+            pods = list_pods()
+            if not pods:
+                print("  No RunPod pods found.")
+                return 0
+            for pod in pods:
+                cost = f"${pod['cost_per_hr']:.2f}/hr" if isinstance(pod["cost_per_hr"], (int, float)) else ""
+                print(f"  {pod['id']:<16} {pod['status']:<10} {pod['gpu_count']}x {pod['gpu']}  {cost}")
+                print(f"    name: {pod['name']}  url: {pod['openai_base_url']}")
+            return 0
+
+        if sub_args.action == "launch":
+            chosen_model = sub_args.model or DEFAULT_RUNPOD_MODEL
+            pod = create_pod(
+                name=sub_args.name,
+                gpu_type_id=sub_args.gpu,
+                model=chosen_model,
+                image=sub_args.image,
+                gpu_count=sub_args.gpu_count,
+                volume_gb=sub_args.volume_gb,
+                port=sub_args.port,
+                vllm_args=sub_args.vllm_args,
+            )
+            print(f"  ok Launched RunPod GPU pod: {pod['id']} ({pod['gpu_count']}x {pod['gpu']})")
+            print(f"  ok Model: {chosen_model}")
+            print(f"  ok OpenAI URL: {pod['openai_base_url']}")
+            print("  Run `radsim -p runpod` once vLLM finishes downloading the weights.")
+            return 0
+
+        if sub_args.action == "connect":
+            if not sub_args.target:
+                print("Usage: radsim runpod connect <pod_id|endpoint:<id>|https://...>")
+                return 2
+            info = connect_pod(sub_args.target, port=sub_args.port, model=sub_args.model)
+            print(f"  ok Connected RadSim to RunPod: {info['base_url']}")
+            if info["model"]:
+                print(f"  ok Active model: {info['model']}")
+            elif info["discovered_models"]:
+                print(f"  ok Discovered models: {', '.join(info['discovered_models'])}")
+            else:
+                print("  Note: server did not return /models yet (still starting?).")
+            print("  Start coding on your GPU with: radsim -p runpod")
+            return 0
+
+        if sub_args.action in ("start", "stop", "terminate"):
+            if not sub_args.target:
+                print(f"Usage: radsim runpod {sub_args.action} <pod_id>")
+                return 2
+            result = manage_pod(sub_args.target, sub_args.action, gpu_count=sub_args.gpu_count)
+            print(f"  ok Pod {result['id']}: {result['action']} -> {result['status']}")
+            return 0
+    except RunPodError as error:
+        print(f"  error: {error}")
+        return 1
+    return 1
+
+
 def _handle_list_models(args) -> int:
     """Print available models for the chosen provider (filtered by optional search)."""
     from .config import PROVIDER_MODELS, resolve_provider
@@ -429,7 +554,13 @@ def _handle_list_models(args) -> int:
         return run_account_command("models")
 
     models = PROVIDER_MODELS.get(provider, [])
-    if provider == "openrouter":
+    if provider == "runpod":
+        from .runpod import discover_models
+
+        live_ids = discover_models()
+        if live_ids:
+            models = [(mid, f"{mid} (live on RunPod GPU)") for mid in live_ids]
+    elif provider == "openrouter":
         try:
             from .openrouter_models import list_selectable_models
 
@@ -502,7 +633,7 @@ def _handle_login_subcommand() -> int | None:
     sub_parser = argparse.ArgumentParser(prog=f"radsim {sys.argv[1]}")
     sub_parser.add_argument(
         "provider",
-        choices=["openrouter", "openai", "claude", "chatgpt"],
+        choices=["openrouter", "openai", "claude", "chatgpt", "runpod"],
     )
     sub_parser.add_argument(
         "--device-code",
@@ -550,6 +681,13 @@ def main():
     """Main entry point."""
     from .log_config import configure_logging
 
+    # Enable proven read-only parallel tool execution, schema routing, and
+    # SQLite FTS5 learning retrieval by default for CLI sessions (users can
+    # still opt out with =0 in their environment).
+    os.environ.setdefault("RADSIM_PARALLEL_TOOLS", "1")
+    os.environ.setdefault("RADSIM_TOOL_SCHEMA_ROUTING", "1")
+    os.environ.setdefault("RADSIM_LEARNING_FTS5", "1")
+
     use_system_trust_store()
     configure_runtime_warnings()
     install_process_handlers()
@@ -558,6 +696,10 @@ def main():
     omarchy_exit = _handle_omarchy_subcommand()
     if omarchy_exit is not None:
         sys.exit(omarchy_exit)
+
+    runpod_exit = _handle_runpod_subcommand()
+    if runpod_exit is not None:
+        sys.exit(runpod_exit)
 
     login_exit = _handle_login_subcommand()
     if login_exit is not None:
@@ -628,6 +770,7 @@ def main():
             no_skills=args.no_skills,
             no_context_files=args.no_context_files,
             extra_skill_paths=tuple(args.skill or ()),
+            open_tasks_sidebar=args.tasks,
         )
     except ValueError as error:
         print_error(str(error))
@@ -657,15 +800,30 @@ def main():
         else:
             print(f"  Note: {warning['message']}")
 
-    # Check for updates (non-blocking, fail-silent)
+    # Check for updates (truly non-blocking: instant cache read, background refresh on miss)
     if not args.skip_update_check:
-        from .update_checker import check_for_updates, format_update_notice
+        import threading
+
+        from .update_checker import (
+            _get_cached_version,
+            _version_is_newer,
+            check_for_updates,
+            format_update_notice,
+        )
 
         try:
             current_ver = get_radsim_version()
-            latest_ver = check_for_updates(current_ver)
-            if latest_ver:
-                print(format_update_notice(latest_ver, current_ver))
+            cached_ver = _get_cached_version()
+            if cached_ver is not None:
+                if _version_is_newer(cached_ver, current_ver):
+                    print(format_update_notice(cached_ver, current_ver))
+            elif os.getenv("RADSIM_SKIP_UPDATE_CHECK", "").strip() != "1":
+                threading.Thread(
+                    target=check_for_updates,
+                    args=(current_ver,),
+                    name="radsim-update-check",
+                    daemon=True,
+                ).start()
         except Exception:
             pass  # Never let update check break startup
 

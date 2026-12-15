@@ -472,6 +472,39 @@ _TOOL_REGISTRY = {
     ),
     "list_custom_tools": _build_tool_executor(".self_extend", "list_custom_tools"),
     "remove_tool": _build_tool_executor(".self_extend", "remove_tool", ("name", "")),
+    "runpod_list_gpus": _build_tool_executor(
+        ".runpod_tools",
+        "runpod_list_gpus",
+        ("min_vram_gb", 0),
+    ),
+    "runpod_list_pods": _build_tool_executor(".runpod_tools", "runpod_list_pods"),
+    "runpod_create_pod": _build_tool_executor(
+        ".runpod_tools",
+        "runpod_create_pod",
+        ("name", "radsim-gpu"),
+        ("gpu_type_id", "NVIDIA GeForce RTX 4090"),
+        ("model", ""),
+        ("image", ""),
+        ("gpu_count", 1),
+        ("volume_gb", 40),
+        ("port", 8000),
+        ("vllm_args", ""),
+        ("cloud_type", "ALL"),
+    ),
+    "runpod_manage_pod": _build_tool_executor(
+        ".runpod_tools",
+        "runpod_manage_pod",
+        ("pod_id", ""),
+        ("action", ""),
+        ("gpu_count", 1),
+    ),
+    "runpod_exec": _build_tool_executor(
+        ".runpod_tools",
+        "runpod_exec",
+        ("pod_id", ""),
+        ("command", ""),
+        ("timeout", 120),
+    ),
 }
 
 

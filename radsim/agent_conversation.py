@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 
 from .api_client import create_client
-from .learning import TaskOutcomeTracker, flush_tool_optimizer
 from .output import print_error, print_info, print_success, print_warning
 
 logger = logging.getLogger(__name__)
@@ -407,6 +406,8 @@ class AgentConversationMixin:
         self._interrupted.clear()
         self._is_processing.set()
         config = getattr(self, "config", None)
+        from .learning import TaskOutcomeTracker
+
         self._task_outcome_tracker = TaskOutcomeTracker(
             user_input,
             provider=getattr(config, "provider", ""),
@@ -456,6 +457,8 @@ class AgentConversationMixin:
                 usage_before=usage_before,
             )
             try:
+                from .learning import flush_tool_optimizer
+
                 flush_tool_optimizer()
             except Exception:
                 logger.debug("Tool optimizer flush failed at turn boundary", exc_info=True)

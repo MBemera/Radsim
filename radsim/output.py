@@ -6,7 +6,6 @@ import sys
 import time
 from collections.abc import Iterable, Sequence
 
-from .commands_metadata import DEFAULT_COMMAND_SPECS, build_help_details
 from .terminal import colorize_ansi, supports_color
 from .theme import glyph
 from .ui import (
@@ -1008,32 +1007,49 @@ def print_code_content(
 
 
 # ============================================================================
-# DETAILED HELP CONTENT
+# DETAILED HELP CONTENT (loaded lazily on first /help access)
 # ============================================================================
 
-HELP_DETAILS = build_help_details(DEFAULT_COMMAND_SPECS)
+_HELP_DETAILS_CACHE = None
+_ALIAS_TO_TOPIC_CACHE = None
 
-# Build an alias-to-topic lookup for quick matching
-_ALIAS_TO_TOPIC = {}
-for _topic, _info in HELP_DETAILS.items():
-    _ALIAS_TO_TOPIC[_topic] = _topic
-    _ALIAS_TO_TOPIC[f"/{_topic}"] = _topic
-    for _alias in _info.get("aliases", []):
-        _ALIAS_TO_TOPIC[_alias.lstrip("/")] = _topic
-        _ALIAS_TO_TOPIC[_alias] = _topic
-del _topic, _info  # Clean up loop variables from module scope
-try:
-    del _alias
-except NameError:
-    pass
+
+def _get_help_details():
+    """Build and cache detailed help content from commands_metadata on demand."""
+    global _HELP_DETAILS_CACHE, _ALIAS_TO_TOPIC_CACHE
+    if _HELP_DETAILS_CACHE is None:
+        from .commands_metadata import DEFAULT_COMMAND_SPECS, build_help_details
+
+        details = build_help_details(DEFAULT_COMMAND_SPECS)
+        aliases = {}
+        for topic, info in details.items():
+            aliases[topic] = topic
+            aliases[f"/{topic}"] = topic
+            for alias in info.get("aliases", []):
+                aliases[alias.lstrip("/")] = topic
+                aliases[alias] = topic
+        _HELP_DETAILS_CACHE = details
+        _ALIAS_TO_TOPIC_CACHE = aliases
+    return _HELP_DETAILS_CACHE
+
+
+def __getattr__(name):
+    if name == "HELP_DETAILS":
+        return _get_help_details()
+    if name == "DEFAULT_COMMAND_SPECS":
+        from .commands_metadata import DEFAULT_COMMAND_SPECS
+
+        return DEFAULT_COMMAND_SPECS
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _resolve_help_topic(raw_topic):
     """Resolve a raw topic string to a HELP_DETAILS key, or None."""
     if not raw_topic:
         return None
+    _get_help_details()
     normalized = raw_topic.strip().lower().lstrip("/")
-    return _ALIAS_TO_TOPIC.get(normalized) or _ALIAS_TO_TOPIC.get(f"/{normalized}")
+    return _ALIAS_TO_TOPIC_CACHE.get(normalized) or _ALIAS_TO_TOPIC_CACHE.get(f"/{normalized}")
 
 
 def print_help_detail(topic):
@@ -1042,7 +1058,7 @@ def print_help_detail(topic):
     Args:
         topic: A key in HELP_DETAILS
     """
-    info = HELP_DETAILS.get(topic)
+    info = _get_help_details().get(topic)
     if not info:
         return
 
@@ -1132,7 +1148,7 @@ def print_help(topic=None):
             print()
             print(colorize(f"  No help found for '{topic}'.", "yellow"))
             print()
-            available = sorted(HELP_DETAILS.keys())
+            available = sorted(_get_help_details().keys())
             cols = 5
             print(colorize("  Available topics:", "dim"))
             for i in range(0, len(available), cols):
@@ -1166,6 +1182,8 @@ def print_help(topic=None):
     )
     print(colorize("  ╰" + "─" * inner_width + "╯", "dim"))
     print()
+    from .commands_metadata import DEFAULT_COMMAND_SPECS
+
     print(colorize(f"  {len(DEFAULT_COMMAND_SPECS)} commands, {_count_tools()} tools", "dim"))
     print()
 

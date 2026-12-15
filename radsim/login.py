@@ -24,6 +24,12 @@ PROVIDERS = {
         "url": "https://console.anthropic.com/settings/keys",
         "default_model": "claude-sonnet-4-5",
     },
+    "runpod": {
+        "label": "RunPod (self-hosted GPUs / vLLM pods & serverless)",
+        "env_var": "RUNPOD_API_KEY",
+        "url": "https://www.runpod.io/console/user/settings",
+        "default_model": "Qwen/Qwen2.5-Coder-32B-Instruct",
+    },
 }
 
 
@@ -50,6 +56,11 @@ def _prompt_key(env_var: str) -> str | None:
 
 def _validate_key(provider: str, key: str) -> tuple[bool, str]:
     """Make a cheap call to confirm the key is accepted. Returns (ok, message)."""
+    if provider == "runpod":
+        from .runpod import validate_api_key
+
+        return validate_api_key(key)
+
     from .api_client import create_client
 
     try:

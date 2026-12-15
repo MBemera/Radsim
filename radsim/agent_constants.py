@@ -33,6 +33,9 @@ CONFIRMATION_TOOLS = {
     "add_skill",
     "remove_skill",
     "send_telegram",
+    "runpod_create_pod",
+    "runpod_manage_pod",
+    "runpod_exec",
 }
 
 READ_ONLY_TOOLS = {
@@ -61,6 +64,8 @@ READ_ONLY_TOOLS = {
     "list_schedules",
     "list_skills",
     "list_custom_tools",
+    "runpod_list_gpus",
+    "runpod_list_pods",
     # Sub-agent completion record (no side effects)
     "submit_completion",
 }
