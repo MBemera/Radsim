@@ -84,6 +84,7 @@ TOOL_HANDLERS = {
     "schedule_task": "_handle_schedule_task",
     "add_tool": "_handle_add_tool",
     "remove_tool": "_handle_remove_tool",
+    "computer": "_handle_computer",
 }
 
 

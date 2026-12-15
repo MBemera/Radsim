@@ -430,6 +430,7 @@ TOOL_CATEGORIES = {
         "browser_click",
         "browser_type",
         "browser_screenshot",
+        "computer",
     ],
     "Git (Read)": ["git_status", "git_diff", "git_log", "git_branch"],
     "Git (Write)": ["git_add", "git_commit", "git_checkout", "git_stash"],

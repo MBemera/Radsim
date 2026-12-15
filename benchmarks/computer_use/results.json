@@ -1,0 +1,362 @@
+{
+  "size": "1920x1080",
+  "trials": 5,
+  "setups": [
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 32.2,
+          "p95": 60.8,
+          "n": 5
+        },
+        "act_look": {
+          "median": 105.7,
+          "p95": 122.8,
+          "n": 25
+        },
+        "batch5": {
+          "median": 240.5,
+          "p95": 266.6,
+          "n": 5
+        },
+        "type": {
+          "median": 156.7,
+          "p95": 172.2,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 31.9,
+          "p95": 49.1,
+          "n": 5
+        },
+        "act_look": {
+          "median": 83.4,
+          "p95": 95.9,
+          "n": 25
+        },
+        "batch5": {
+          "median": 223.2,
+          "p95": 256.6,
+          "n": 5
+        },
+        "type": {
+          "median": 84.9,
+          "p95": 157.8,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0
+    },
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 150,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 41.3,
+          "p95": 55.4,
+          "n": 5
+        },
+        "act_look": {
+          "median": 263.5,
+          "p95": 280.1,
+          "n": 25
+        },
+        "batch5": {
+          "median": 757.6,
+          "p95": 765.8,
+          "n": 5
+        },
+        "type": {
+          "median": 256.8,
+          "p95": 283.0,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 150,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 31.6,
+          "p95": 44.8,
+          "n": 5
+        },
+        "act_look": {
+          "median": 235.4,
+          "p95": 247.0,
+          "n": 25
+        },
+        "batch5": {
+          "median": 722.5,
+          "p95": 746.3,
+          "n": 5
+        },
+        "type": {
+          "median": 230.3,
+          "p95": 241.4,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0
+    },
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 30,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 36.6,
+          "p95": 46.9,
+          "n": 5
+        },
+        "act_look": {
+          "median": 192.9,
+          "p95": 218.7,
+          "n": 25
+        },
+        "batch5": {
+          "median": 686.2,
+          "p95": 780.9,
+          "n": 5
+        },
+        "type": {
+          "median": 220.2,
+          "p95": 250.1,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "4/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 1,
+      "learned_extra_wait_ms": 38.0,
+      "overall_pass_rate": 98.95
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 30,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 30.5,
+          "p95": 38.1,
+          "n": 5
+        },
+        "act_look": {
+          "median": 150.6,
+          "p95": 182.0,
+          "n": 25
+        },
+        "batch5": {
+          "median": 577.6,
+          "p95": 578.9,
+          "n": 5
+        },
+        "type": {
+          "median": 130.0,
+          "p95": 160.6,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "24/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 1,
+      "learned_extra_wait_ms": 14.0,
+      "overall_pass_rate": 98.95
+    },
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 60,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 42.6,
+          "p95": 45.3,
+          "n": 5
+        },
+        "act_look": {
+          "median": 232.1,
+          "p95": 252.8,
+          "n": 25
+        },
+        "batch5": {
+          "median": 874.0,
+          "p95": 913.4,
+          "n": 5
+        },
+        "type": {
+          "median": 207.0,
+          "p95": 214.3,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "24/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 1,
+      "learned_extra_wait_ms": 35.5,
+      "overall_pass_rate": 98.95
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 60,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 32.8,
+          "p95": 45.2,
+          "n": 5
+        },
+        "act_look": {
+          "median": 199.8,
+          "p95": 225.4,
+          "n": 25
+        },
+        "batch5": {
+          "median": 749.1,
+          "p95": 863.0,
+          "n": 5
+        },
+        "type": {
+          "median": 177.4,
+          "p95": 195.8,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "23/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 2,
+      "learned_extra_wait_ms": 42.0,
+      "overall_pass_rate": 97.89
+    }
+  ],
+  "python": "3.13.18",
+  "shm_capture": true,
+  "capture_ms_median": 1.74,
+  "baseline_imagemagick_capture_ms": 108.28311599993867
+}

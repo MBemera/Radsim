@@ -34,6 +34,6 @@ def test_every_tool_name_is_unique_and_executable():
     definition_names = [definition["name"] for definition in TOOL_DEFINITIONS]
     executable_names = set(_TOOL_REGISTRY) | BROWSER_TOOL_NAMES
 
-    assert len(definition_names) == 77
+    assert len(definition_names) == 78
     assert len(definition_names) == len(set(definition_names))
     assert set(definition_names) == executable_names

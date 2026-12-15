@@ -21,6 +21,7 @@
   "web_fetch",
   "http_request",
   "screen_capture",
+  "computer",
   "git_status",
   "git_diff",
   "git_log",

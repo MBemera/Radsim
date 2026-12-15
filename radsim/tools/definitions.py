@@ -252,6 +252,67 @@ TOOL_DEFINITIONS = [
             }
         },
         []),
+    _tool("computer",
+        "See and control the user's screen: move, click, drag, scroll, type and press keys, then get one screenshot back. "
+        "Send several actions in one call (for example click a field, type, press Enter) to save round trips. "
+        "Coordinates are pixels in the LAST screenshot you received; call with no actions (or action 'screenshot') first. "
+        "The screenshot comes back only when the screen changed, after it stopped changing. Use 'zoom' to read small text. "
+        "Set confirm_reason whenever the batch sends, posts, buys, pays, deletes, or submits something, so the user can approve it. "
+        "If the result says STOPPED, the user took control: stop and ask them.",
+        {
+            "actions": {
+                "type": "array",
+                "description": "Actions to run in order.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": [
+                                "screenshot", "click", "double_click", "triple_click", "right_click", "middle_click",
+                                "move", "drag", "mouse_down", "mouse_up", "scroll", "type", "key", "wait", "cursor_position",
+                            ],
+                        },
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "to_x": {"type": "integer", "description": "drag end x"},
+                        "to_y": {"type": "integer", "description": "drag end y"},
+                        "text": {"type": "string", "description": "text for 'type'"},
+                        "keys": {"type": "string", "description": "key combo for 'key', e.g. 'ctrl+s', 'Return', 'alt+tab'"},
+                        "dx": {"type": "integer", "description": "scroll right (+) or left (-) in wheel clicks"},
+                        "dy": {"type": "integer", "description": "scroll down (+) or up (-) in wheel clicks"},
+                        "ms": {"type": "integer", "description": "milliseconds for 'wait'"},
+                        "button": {"type": "string", "enum": ["left", "middle", "right"]},
+                    },
+                    "required": ["action"],
+                },
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["default", "fast"],
+                "description": "default: 1280px PNG, waits a little longer for slow apps. fast: 1024px JPEG, shorter waits.",
+            },
+            "screenshot": {
+                "type": "string",
+                "enum": ["auto", "always", "never"],
+                "description": "auto (default): attach only if the screen changed since you last saw it.",
+            },
+            "zoom": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "[x1, y1, x2, y2] in screenshot coordinates: return that region at full resolution instead.",
+            },
+            "settle": {
+                "type": "string",
+                "enum": ["auto", "none", "always"],
+                "description": "auto (default): between actions, wait only while the screen is still changing.",
+            },
+            "confirm_reason": {
+                "type": "string",
+                "description": "Required for sends, posts, payments, purchases, deletions and form submissions: say what will happen.",
+            },
+        },
+        []),
     # Git Tools
     _tool("git_status", "Get git repository status (current branch, changed files).",
         {},

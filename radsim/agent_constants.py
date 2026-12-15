@@ -9,6 +9,7 @@ CONFIRMATION_TOOLS = {
     "web_fetch",
     "http_request",
     "screen_capture",
+    "computer",
     "git_commit",
     "git_checkout",
     "git_stash",

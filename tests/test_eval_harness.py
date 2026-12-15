@@ -139,7 +139,7 @@ class TestHarness:
 
         schemas = FakeToolRunner(tmp_path).schemas()
 
-        assert len(schemas) == 77
+        assert len(schemas) == 78
         assert [schema["name"] for schema in schemas] == sorted(
             definition["name"] for definition in BASE_TOOL_DEFINITIONS
         )

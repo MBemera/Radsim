@@ -213,6 +213,9 @@ _TOOL_REGISTRY = {
         ("timeout", 30),
     ),
     "screen_capture": _build_tool_executor(".screen", "screen_capture", ("save_path", "")),
+    # The computer tool takes the whole input dict; approval is never read
+    # from the input (see tools/computer.py and _handle_computer).
+    "computer": lambda tool_input: _run_tool_function(".computer", "computer", tool_input),
     "git_status": _build_tool_executor(
         ".git",
         "git_status",

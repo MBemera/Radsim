@@ -72,7 +72,7 @@ def test_manifest_contains_provenance_without_credentials():
     }
     assert preflight.manifest["selection"]["seed_is_best_effort"] is True
     schema_metrics = preflight.manifest["artifacts"]["tool_schema_metrics"]
-    assert schema_metrics["tool_count"] == 77
+    assert schema_metrics["tool_count"] == 78
     assert schema_metrics["serialized_chars"] > 25_000
     assert schema_metrics["approx_tokens"] == round(schema_metrics["serialized_chars"] / 4)
     assert preflight.manifest["execution"]["cache_priming"] == {

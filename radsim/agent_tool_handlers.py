@@ -1198,3 +1198,68 @@ class AgentToolHandlersMixin:
                 "success": False,
                 "error": "STOPPED: User rejected task scheduling. Do NOT retry.",
             }
+
+    # -- computer use -------------------------------------------------------
+
+    COMPUTER_LEASE_SECONDS = 30 * 60
+
+    def _handle_computer(self, tool_input):
+        """Run the computer tool with a session lease and the risky-act gate.
+
+        * The first call asks once: may RadSim see and control the screen?
+          The yes lasts COMPUTER_LEASE_SECONDS. This prompt is asked even in
+          auto-confirm or direct mode, because the screen is the user's.
+        * A batch the guard flags (send, delete, pay, destructive command)
+          always asks again, with the reasons, before anything is sent.
+        * Blocked batches never run.
+        """
+        from .tools import computer as computer_tool
+
+        now = time.time()
+        lease_until = getattr(self, "_computer_lease_until", 0.0)
+        if now >= lease_until:
+            answer = ask_confirmation(
+                "Allow RadSim to see and control your screen for the next 30 minutes? "
+                "Move the mouse or hold Escape at any time to stop it",
+                offer_all=False,
+            )
+            if answer != "yes":
+                print_warning("Computer use not allowed")
+                return {"success": False, "error": "STOPPED: The user did not allow computer use. Do NOT retry."}
+            self._computer_lease_until = now + self.COMPUTER_LEASE_SECONDS
+
+        try:
+            review = computer_tool.review(tool_input)
+        except ValueError as error:
+            return {"success": False, "error": str(error)}
+
+        if review.decision == "block":
+            message = "BLOCKED: " + "; ".join(review.reasons)
+            print_warning(message)
+            return {"success": False, "blocked": True, "error": message}
+
+        approved = False
+        if review.decision == "confirm":
+            steps = "; ".join(
+                str(action.get("action", "?")) for action in (tool_input.get("actions") or [])[:12]
+            )
+            reasons = "\n  ".join(review.reasons)
+            answer = ask_confirmation(
+                f"Computer use wants to do something with outside effects:\n  {reasons}\n  Steps: {steps}\nAllow it",
+                offer_all=False,
+            )
+            if answer != "yes":
+                print_warning("Computer action cancelled")
+                return {"success": False, "error": "STOPPED: User rejected this computer action. Do NOT retry; ask the user."}
+            approved = True
+
+        result = computer_tool.computer(tool_input, approved=approved)
+        timings = result.get("timings", {})
+        if result.get("success"):
+            print_info(
+                f"computer: {len(result.get('steps', []))} action(s) in {timings.get('total_ms', '?')} ms"
+                + ("" if result.get("_image") else " (no new screenshot)")
+            )
+        else:
+            print_error(f"computer: {result.get('error', 'failed')}")
+        return result

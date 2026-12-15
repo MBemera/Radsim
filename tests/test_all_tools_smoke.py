@@ -107,6 +107,8 @@ def build_smoke_inputs(ws):
         # Traversal path fails validation BEFORE screencapture would run —
         # the smoke test must never actually photograph the screen.
         "screen_capture": {"save_path": "../outside.png"},
+        # An invalid action fails validation before any screen is opened.
+        "computer": {"actions": [{"action": "not_an_action"}]},
         "git_status": {},
         "git_diff": {},
         "git_log": {},

@@ -66,6 +66,7 @@ NEVER_DELEGATED_TOOLS = frozenset(
         "remove_dependency",
         "http_request",
         "screen_capture",
+        "computer",
     }
 )
 
