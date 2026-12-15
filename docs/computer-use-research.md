@@ -124,7 +124,7 @@ python -m benchmarks.computer_use.bench --trials 5
 - No live video model is available through an API, so RadSim cannot match Skydive's "act while watching" or "start while you are still talking".
 - If an app draws in two steps more than about the quiet time apart, the first picture can miss the second step. RadSim catches this on the next call, refuses to click on the old picture, and learns to wait longer. In tests this cost one or two extra calls per app, and never a wrong click.
 - The macOS and Wayland backends have not run on real machines yet.
-- The full RadSim test suite needs packages from `pyproject.toml` that were not installed here.
+- In this sandbox the full RadSim test suite already had 233 failing tests on main, because some packages from `pyproject.toml` were not installed. This branch adds no new failures.
 
 ## 8. What to build next
 
