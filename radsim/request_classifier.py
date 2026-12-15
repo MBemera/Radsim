@@ -11,6 +11,13 @@ from .tools.constants import DESTRUCTIVE_COMMANDS
 from .tools.validation import is_secret_read_path, validate_shell_command
 
 
+def parse_powershell(*args, **kwargs):
+    """Lazily invoke PowerShell parser (keeps module monkeypatchable without boot cost)."""
+    from .tools.powershell_parser import parse_powershell as _parse
+
+    return _parse(*args, **kwargs)
+
+
 @dataclass(frozen=True)
 class RequestClassification:
     decision: str
@@ -314,7 +321,7 @@ def _classify_powershell_command(command, directory, test_path):
         if not valid:
             return RequestClassification("ask", "Test path needs explicit approval")
     from .tools import powershell_analysis
-    from .tools.powershell_parser import PowerShellParserError, parse_powershell
+    from .tools.powershell_parser import PowerShellParserError
 
     if powershell_analysis.is_destructive(command, DESTRUCTIVE_COMMANDS):
         return RequestClassification("block", "Destructive or privileged command")

@@ -461,7 +461,7 @@ def test_login_menu_offers_the_subscription_and_signs_in(monkeypatch):
     handler = _switch_handler()
     agent = AgentStub()
     calls = []
-    monkeypatch.setattr("builtins.input", lambda _: "4")
+    monkeypatch.setattr("builtins.input", lambda _: "5")
     monkeypatch.setattr(
         codex_cli, "run_account_command", lambda name, device_code=False: calls.append(name) or 0
     )

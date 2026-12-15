@@ -10,6 +10,13 @@ from .output import print_error, print_info, print_success, print_warning
 
 logger = logging.getLogger(__name__)
 
+
+def flush_tool_optimizer(*args, **kwargs):
+    """Lazily flush buffered learning events (keeps module monkeypatchable)."""
+    from .learning import flush_tool_optimizer as _flush
+
+    return _flush(*args, **kwargs)
+
 MAX_RETAINED_MESSAGES = 400
 RETAINED_MEDIA_TEXT = "[Image omitted from retained history after processing]"
 
@@ -457,8 +464,6 @@ class AgentConversationMixin:
                 usage_before=usage_before,
             )
             try:
-                from .learning import flush_tool_optimizer
-
                 flush_tool_optimizer()
             except Exception:
                 logger.debug("Tool optimizer flush failed at turn boundary", exc_info=True)
