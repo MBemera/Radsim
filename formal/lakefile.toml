@@ -1,0 +1,6 @@
+name = "radsim_proofs"
+version = "0.1.0"
+defaultTargets = ["RadSimProofs"]
+
+[[lean_lib]]
+name = "RadSimProofs"

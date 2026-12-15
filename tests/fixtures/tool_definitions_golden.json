@@ -1622,5 +1622,129 @@
       "type": "object"
     },
     "name": "remove_tool"
+  },
+  {
+    "description": "List available RunPod GPU types, VRAM, and hourly pricing.",
+    "input_schema": {
+      "properties": {
+        "min_vram_gb": {
+          "description": "Optional minimum GPU VRAM in GB",
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "runpod_list_gpus"
+  },
+  {
+    "description": "List RunPod GPU pods on the account with status, GPU type, OpenAI proxy URL, and SSH info.",
+    "input_schema": {
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "runpod_list_pods"
+  },
+  {
+    "description": "Launch a RunPod GPU pod (optionally serving a local/open-weight HuggingFace model via vLLM) and save its connection for RadSim.",
+    "input_schema": {
+      "properties": {
+        "cloud_type": {
+          "description": "Cloud tier: ALL, SECURE, or COMMUNITY (default: ALL)",
+          "type": "string"
+        },
+        "gpu_count": {
+          "description": "Number of GPUs (default: 1)",
+          "type": "integer"
+        },
+        "gpu_type_id": {
+          "description": "RunPod GPU type ID (e.g. 'NVIDIA GeForce RTX 4090', 'NVIDIA A100 80GB PCIe')",
+          "type": "string"
+        },
+        "image": {
+          "description": "Optional custom Docker image (defaults to vllm/vllm-openai:latest)",
+          "type": "string"
+        },
+        "model": {
+          "description": "Optional HuggingFace model ID to serve via vLLM (e.g. 'Qwen/Qwen2.5-Coder-32B-Instruct')",
+          "type": "string"
+        },
+        "name": {
+          "description": "Pod name (default: radsim-gpu)",
+          "type": "string"
+        },
+        "port": {
+          "description": "HTTP port for OpenAI-compatible server (default: 8000)",
+          "type": "integer"
+        },
+        "vllm_args": {
+          "description": "Extra CLI flags for vLLM",
+          "type": "string"
+        },
+        "volume_gb": {
+          "description": "Persistent /workspace disk in GB (default: 40)",
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "runpod_create_pod"
+  },
+  {
+    "description": "Start (resume), stop, or terminate an existing RunPod GPU pod.",
+    "input_schema": {
+      "properties": {
+        "action": {
+          "description": "Lifecycle action",
+          "enum": [
+            "start",
+            "stop",
+            "terminate"
+          ],
+          "type": "string"
+        },
+        "gpu_count": {
+          "description": "GPU count when starting a stopped pod (default: 1)",
+          "type": "integer"
+        },
+        "pod_id": {
+          "description": "RunPod pod ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pod_id",
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "runpod_manage_pod"
+  },
+  {
+    "description": "Execute a shell command or GPU job on a running RunPod pod over SSH.",
+    "input_schema": {
+      "properties": {
+        "command": {
+          "description": "Shell command to run on the GPU pod",
+          "type": "string"
+        },
+        "pod_id": {
+          "description": "RunPod pod ID",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "Timeout in seconds (default: 120)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pod_id",
+        "command"
+      ],
+      "type": "object"
+    },
+    "name": "runpod_exec"
   }
 ]

@@ -2,25 +2,9 @@
 
 import logging
 import sys
+import time
 
-from rich.console import Console, Group
-from rich.control import Control
-from rich.live import Live
-from rich.panel import Panel
-from rich.progress import (
-    BarColumn,
-    Progress,
-    SpinnerColumn,
-    TaskProgressColumn,
-    TextColumn,
-    TimeElapsedColumn,
-)
-from rich.segment import ControlType
-from rich.table import Table
-from rich.text import Text
-from rich.theme import Theme
-
-from .mascot_spinner import MASCOT_STATIC, register_mascot_spinner
+from .mascot_spinner import MASCOT_STATIC
 from .terminal import supports_color
 from .theme import (
     glyph,
@@ -29,32 +13,72 @@ from .theme import (
     tool_category,
 )
 
-register_mascot_spinner()
-
 logger = logging.getLogger(__name__)
 
 _PTK_AVAILABLE = None
 _prompt_session = None
+_console_instance = None
+_mascot_registered = False
 
 # RadSim palette — sourced from ~/.radsim/settings.json (user-selectable).
 # Falls back to DEFAULT_PALETTE ("soft-neon") on first run.
 COLORS = dict(load_active_palette()["colors"])
 
-radsim_theme = Theme(
-    {
-        "primary": COLORS["primary"],
-        "success": COLORS["success"],
-        "warning": COLORS["warning"],
-        "error": COLORS["error"],
-        "muted": COLORS["muted"],
-        "accent": COLORS["accent"],
-        "subtle": COLORS["subtle"],
-        "info": COLORS["primary"],
-        "prompt": COLORS["primary"],
-    }
-)
 
-console = Console(theme=radsim_theme, force_terminal=True if supports_color() else False)
+def _build_theme(colors):
+    from rich.theme import Theme
+
+    return Theme(
+        {
+            "primary": colors["primary"],
+            "success": colors["success"],
+            "warning": colors["warning"],
+            "error": colors["error"],
+            "muted": colors["muted"],
+            "accent": colors["accent"],
+            "subtle": colors["subtle"],
+            "info": colors["primary"],
+            "prompt": colors["primary"],
+        }
+    )
+
+
+def _ensure_mascot_spinner():
+    global _mascot_registered
+    if not _mascot_registered:
+        from .mascot_spinner import register_mascot_spinner
+
+        register_mascot_spinner()
+        _mascot_registered = True
+
+
+def _get_console():
+    """Lazily instantiate the Rich Console on first UI output."""
+    global _console_instance
+    if _console_instance is None:
+        from rich.console import Console
+
+        _console_instance = Console(
+            theme=_build_theme(COLORS),
+            force_terminal=True if supports_color() else False,
+        )
+    return _console_instance
+
+
+class _LazyConsoleProxy:
+    """Proxy to the lazily instantiated Rich Console for zero-cost import."""
+
+    def __getattr__(self, name):
+        return getattr(_get_console(), name)
+
+    def __setattr__(self, name, value):
+        setattr(_get_console(), name, value)
+
+    def __delattr__(self, name):
+        delattr(_get_console(), name)
+
+
+console = _LazyConsoleProxy()
 
 TOOL_TAG_WIDTH = 10
 TOOL_ARGUMENT_WIDTH = 34
@@ -66,20 +90,8 @@ def reload_theme():
     """Rebuild COLORS and push a new theme onto the console after a /theme change."""
     global COLORS
     COLORS = dict(load_active_palette()["colors"])
-    new_theme = Theme(
-        {
-            "primary": COLORS["primary"],
-            "success": COLORS["success"],
-            "warning": COLORS["warning"],
-            "error": COLORS["error"],
-            "muted": COLORS["muted"],
-            "accent": COLORS["accent"],
-            "subtle": COLORS["subtle"],
-            "info": COLORS["primary"],
-            "prompt": COLORS["primary"],
-        }
-    )
-    console.push_theme(new_theme)
+    if _console_instance is not None:
+        _console_instance.push_theme(_build_theme(COLORS))
 
 
 def _pad_text(value, width):
@@ -91,6 +103,9 @@ def _pad_text(value, width):
 
 
 def _clear_inline_line():
+    from rich.control import Control
+    from rich.segment import ControlType
+
     console.control(Control.move_to_column(0), Control((ControlType.ERASE_IN_LINE, 2)))
     console.file.flush()
 
@@ -102,6 +117,8 @@ def _rewrite_inline(renderable):
 
 
 def _tool_line(verb, color_name, argument, result, duration="", status=None):
+    from rich.text import Text
+
     text = Text()
 
     tag = f"[{verb}]"
@@ -129,8 +146,42 @@ def _tool_line(verb, color_name, argument, result, duration="", status=None):
     return text
 
 
+class _KineticWaveRenderable:
+    """Rich renderable drawing a TrueColor primary->accent harmonic wave spinner."""
+
+    def __init__(self, message: str):
+        self.message = message
+        self._start = time.monotonic()
+
+    def __rich__(self):
+        from rich.text import Text
+
+        from .banner import _active_rgb_palette, _lerp_rgb
+        from .mascot_spinner import MASCOT_FRAMES, MASCOT_INTERVAL_MS
+
+        elapsed_ms = (time.monotonic() - self._start) * 1000.0
+        frame_idx = int(elapsed_ms // MASCOT_INTERVAL_MS) % len(MASCOT_FRAMES)
+        frame = MASCOT_FRAMES[frame_idx]
+
+        colors = _active_rgb_palette()
+        primary = colors["primary"]
+        accent = colors["accent"]
+        white = colors["white"]
+
+        text = Text("  ")
+        denom = max(len(frame) - 1, 1)
+        for col, ch in enumerate(frame):
+            rgb = _lerp_rgb(primary, accent, col / denom)
+            if ch in ("▇", "█"):
+                rgb = _lerp_rgb(rgb, white, 0.35)
+            text.append(ch, style=f"rgb({rgb[0]},{rgb[1]},{rgb[2]})")
+        text.append("  ")
+        text.append(self.message, style="primary")
+        return text
+
+
 class Spinner:
-    """Contextual spinner for single-step operations."""
+    """Contextual TrueColor kinetic wave spinner for Ghostty and modern terminals."""
 
     def __init__(self, message="Thinking...", delay=0.1, style="dots"):
         self.message = message
@@ -138,6 +189,7 @@ class Spinner:
         self.style = style
         self.animation_level = load_active_animation_level()
         self.status = None
+        self._renderable = None
         self.is_active = False
         self._inline_visible = False
 
@@ -147,12 +199,14 @@ class Spinner:
             return
 
         if self.animation_level == "full":
-            speed = 0.08 / self.delay if self.delay > 0 else 1.0
-            self.status = console.status(
-                f"[primary]{self.message}[/primary]",
-                spinner="mascot",
-                spinner_style="primary",
-                speed=speed,
+            from rich.live import Live
+
+            self._renderable = _KineticWaveRenderable(self.message)
+            self.status = Live(
+                self._renderable,
+                console=_get_console(),
+                refresh_per_second=16,
+                transient=True,
             )
             self.status.start()
         elif self.animation_level == "subtle":
@@ -165,9 +219,11 @@ class Spinner:
     def update(self, message):
         """Update the spinner message."""
         self.message = message
-        if self.animation_level == "full" and self.status is not None:
-            self.status.update(f"[primary]{self.message}[/primary]")
+        if self.animation_level == "full" and self._renderable is not None:
+            self._renderable.message = message
         elif self.animation_level == "subtle" and self._inline_visible:
+            from rich.text import Text
+
             _rewrite_inline(Text(f"  {MASCOT_STATIC} {self.message}", style="primary"))
 
     def stop(self):
@@ -182,6 +238,7 @@ class Spinner:
             self._inline_visible = False
 
         self.status = None
+        self._renderable = None
         self.is_active = False
 
     def __enter__(self):
@@ -280,6 +337,16 @@ class PhaseProgressBar:
     """Progress bar for operations with known multiple steps."""
 
     def __init__(self, total_steps, description="Processing..."):
+        from rich.progress import (
+            BarColumn,
+            Progress,
+            SpinnerColumn,
+            TaskProgressColumn,
+            TextColumn,
+            TimeElapsedColumn,
+        )
+
+        _ensure_mascot_spinner()
         self.progress = Progress(
             SpinnerColumn(spinner_name="mascot", style="primary"),
             TextColumn("[primary]{task.description}"),
@@ -287,7 +354,7 @@ class PhaseProgressBar:
             TaskProgressColumn(),
             TextColumn("[muted]({task.completed}/{task.total})[/muted]"),
             TimeElapsedColumn(),
-            console=console,
+            console=_get_console(),
             transient=True,
         )
         self.task_id = self.progress.add_task(description, total=total_steps)
@@ -358,6 +425,24 @@ def _load_prompt_toolkit():
     return PromptSession, ANSI, patch_stdout
 
 
+def _build_prompt_key_bindings():
+    """Bind Ctrl+B at the prompt to toggle the right-side Task Bar live."""
+    try:
+        from prompt_toolkit.key_binding import KeyBindings
+    except ImportError:
+        return None
+
+    kb = KeyBindings()
+
+    @kb.add("c-b")
+    def _toggle_task_sidebar(event):
+        from .task_sidebar import get_task_sidebar
+
+        get_task_sidebar().toggle()
+
+    return kb
+
+
 def _prompt_with_completions(prompt, registry, prompt_toolkit):
     """Read interactive input with slash-command completions."""
     PromptSession, ANSI, patch_stdout = prompt_toolkit
@@ -365,7 +450,11 @@ def _prompt_with_completions(prompt, registry, prompt_toolkit):
 
     global _prompt_session
     if _prompt_session is None:
-        _prompt_session = PromptSession()
+        kb = _build_prompt_key_bindings()
+        try:
+            _prompt_session = PromptSession(key_bindings=kb) if kb is not None else PromptSession()
+        except TypeError:
+            _prompt_session = PromptSession()
 
     with console.capture() as cap:
         console.print(prompt, end="")
@@ -399,13 +488,16 @@ class LiveStatusTable:
     """Real-time updating status table for parallel or multiple operations."""
 
     def __init__(self, title="Operations"):
+        from rich.live import Live
+        from rich.table import Table
+
         self.table = Table(title=title, style="primary", border_style="primary")
         self.table.add_column("Task", style="cyan")
         self.table.add_column("Status", justify="center")
         self.table.add_column("Duration", justify="right", style="muted")
 
         self.tasks = {}
-        self.live = Live(self.table, console=console, refresh_per_second=4)
+        self.live = Live(self.table, console=_get_console(), refresh_per_second=4)
 
     def add_task(self, name, status="[warning]pending[/warning]", duration="--"):
         """Add a new task to the table."""
@@ -444,6 +536,17 @@ class TaskDashboard:
     """Mini dashboard for long-running or multi-step tasks."""
 
     def __init__(self, title="RadSim Task", total_steps=100):
+        from rich.live import Live
+        from rich.progress import (
+            BarColumn,
+            Progress,
+            SpinnerColumn,
+            TaskProgressColumn,
+            TextColumn,
+            TimeElapsedColumn,
+        )
+
+        _ensure_mascot_spinner()
         self.title = title
         self.progress = Progress(
             SpinnerColumn(spinner_name="mascot", style="primary"),
@@ -452,13 +555,17 @@ class TaskDashboard:
             TaskProgressColumn(),
             TextColumn("[muted]({task.completed}/{task.total})[/muted]"),
             TimeElapsedColumn(),
-            console=console,
+            console=_get_console(),
         )
         self.task_id = self.progress.add_task("Initializing...", total=total_steps)
         self.extra_info = []
-        self.live = Live(self._build_panel(), console=console, refresh_per_second=4, transient=True)
+        self.live = Live(self._build_panel(), console=_get_console(), refresh_per_second=4, transient=True)
 
     def _build_panel(self):
+        from rich.console import Group
+        from rich.panel import Panel
+        from rich.text import Text
+
         content = [self.progress]
         if self.extra_info:
             content.append(Text(""))

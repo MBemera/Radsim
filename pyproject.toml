@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "radsimcli"
-version = "1.7.1"
+version = "1.8.0"
 description = "RadSim - Radically Simple Code Generator"
 readme = "README.md"
 license = "MIT"
@@ -42,7 +42,7 @@ browser = [
     "playwright>=1.40.0,<2.0",
 ]
 documents = [
-    "pypdf>=6.21.1,<7.0",
+    "pypdf>=6.21.4,<7.0",
 ]
 code-intel = [
     "tree-sitter>=0.21.0,<1.0",
@@ -108,10 +108,13 @@ known-first-party = ["radsim"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = "test_*.py"
+markers = [
+    "production_defaults: test against the real production Pi-style direct defaults",
+]
 
 [tool.mutmut]
 source_paths = ["radsim"]
-also_copy = ["install.py", "scripts"]
+also_copy = ["install.py", "scripts", "formal"]
 only_mutate = [
     "radsim/agent_api.py",
     "radsim/agent_policy.py",

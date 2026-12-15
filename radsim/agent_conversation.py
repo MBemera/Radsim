@@ -6,10 +6,16 @@ import time
 from pathlib import Path
 
 from .api_client import create_client
-from .learning import TaskOutcomeTracker, flush_tool_optimizer
 from .output import print_error, print_info, print_success, print_warning
 
 logger = logging.getLogger(__name__)
+
+
+def flush_tool_optimizer(*args, **kwargs):
+    """Lazily flush buffered learning events (keeps module monkeypatchable)."""
+    from .learning import flush_tool_optimizer as _flush
+
+    return _flush(*args, **kwargs)
 
 MAX_RETAINED_MESSAGES = 400
 RETAINED_MEDIA_TEXT = "[Image omitted from retained history after processing]"
@@ -407,6 +413,8 @@ class AgentConversationMixin:
         self._interrupted.clear()
         self._is_processing.set()
         config = getattr(self, "config", None)
+        from .learning import TaskOutcomeTracker
+
         self._task_outcome_tracker = TaskOutcomeTracker(
             user_input,
             provider=getattr(config, "provider", ""),

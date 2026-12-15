@@ -1,8 +1,9 @@
 """Interactive and single-shot runtime helpers for the main agent."""
 
 import logging
+import re
+from pathlib import Path
 
-from .commands import CommandRegistry, detect_help_intent
 from .output import print_agent_response, print_error, print_warning
 from .prompts import get_system_prompt
 from .rate_limiter import BudgetExceeded, CircuitBreakerOpen, RateLimitExceeded
@@ -11,6 +12,102 @@ from .runtime_context import get_runtime_context
 logger = logging.getLogger(__name__)
 
 MAX_PENDING_USER_CONTEXT_ITEMS = 32
+_AT_FILE_PATTERN = re.compile(r"(?<!\S)@([~/A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)*)")
+_MAX_MENTION_FILE_BYTES = 50_000
+
+
+def expand_at_file_mentions(text: str, *, base_dir: Path | None = None) -> tuple[str, list[Path]]:
+    """Expand Pi-style `@path/to/file` mentions by attaching existing text file contents.
+
+    Skips non-existent tokens (so `@handle` or decorators are left untouched).
+    """
+    if not text or "@" not in text:
+        return text, []
+
+    root = base_dir or Path.cwd()
+    attached: list[Path] = []
+    blocks: list[str] = []
+    seen: set[Path] = set()
+
+    for match in _AT_FILE_PATTERN.finditer(text):
+        raw_path = match.group(1)
+        candidate = Path(raw_path).expanduser()
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not resolved.is_file():
+            continue
+        try:
+            data = resolved.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        seen.add(resolved)
+        attached.append(resolved)
+        if len(data) > _MAX_MENTION_FILE_BYTES:
+            data = data[:_MAX_MENTION_FILE_BYTES] + "\n... [truncated]"
+        blocks.append(f'<file path="{raw_path}">\n{data}\n</file>')
+
+    if not blocks:
+        return text, []
+    return text + "\n\n" + "\n\n".join(blocks), attached
+
+
+def _refresh_agent_prompt(agent):
+    """Rebuild the agent system prompt honoring active config flags."""
+    agent.system_prompt = get_system_prompt(
+        agent.config.provider,
+        agent.config.model,
+        no_skills=getattr(agent.config, "no_skills", False),
+        no_context_files=getattr(agent.config, "no_context_files", False),
+        extra_skill_paths=getattr(agent.config, "extra_skill_paths", ()),
+    )
+
+
+def _apply_session_data(agent, session_data):
+    """Hydrate an agent with saved session messages and ID."""
+    from .sessions import generate_session_id
+
+    if session_data and isinstance(session_data, dict):
+        agent.session_id = session_data.get("id") or generate_session_id()
+        loaded = session_data.get("messages")
+        if isinstance(loaded, list):
+            agent.messages = list(loaded)
+    elif not getattr(agent, "session_id", None):
+        agent.session_id = generate_session_id()
+
+
+def _persist_agent_session(agent):
+    """Save the agent's current messages to ~/.radsim/sessions/."""
+    from .sessions import save_session
+
+    session_id = getattr(agent, "session_id", None)
+    if not session_id or not getattr(agent, "messages", None):
+        return
+    save_session(
+        session_id,
+        agent.messages,
+        provider=getattr(agent.config, "provider", ""),
+        model=getattr(agent.config, "model", ""),
+    )
+
+
+def _compute_context_percent(agent):
+    """Return estimated context window fill percentage, or None."""
+    try:
+        from .config import get_context_limit
+
+        limit = get_context_limit(agent.config.model)
+        if not limit:
+            return None
+        used = agent.usage_stats.get("input_tokens", 0)
+        if used <= 0:
+            return None
+        return min(100.0, (used / limit) * 100.0)
+    except Exception:
+        return None
 
 
 def _run_user_shell_command(command, agent):
@@ -65,30 +162,39 @@ def _run_user_shell_command(command, agent):
         del agent._pending_user_context[:overflow]
 
 
-def run_single_shot(config, prompt, context_file=None):
+def run_single_shot(config, prompt, context_file=None, *, session_data=None):
     """Run a single-shot command and return the result."""
     from .agent import RadSimAgent
+    from .commands import CommandRegistry
     from .extension_loader import get_extension_loader
     from .user_hooks import fire_session_hooks
 
     agent = RadSimAgent(config, context_file)
+    agent.warm_client_async()
+    _apply_session_data(agent, session_data)
     registry = CommandRegistry()
     agent.command_registry = registry
     get_extension_loader(registry).load_approved()
     fire_session_hooks("session_start", provider=config.provider, model=config.model)
     try:
-        return agent.process_message(prompt)
+        expanded_prompt, _attached = expand_at_file_mentions(prompt)
+        response = agent.process_message(expanded_prompt)
+        _persist_agent_session(agent)
+        return response
     finally:
         fire_session_hooks("session_end", provider=config.provider, model=config.model)
 
 
-def run_interactive(config, context_file=None):
+def run_interactive(config, context_file=None, *, session_data=None, initial_prompt=None):
     """Run the interactive conversation loop."""
     from .agent import RadSimAgent
+    from .agent_config import get_agent_config_manager
     from .cli import set_active_agent
+    from .commands import CommandRegistry, detect_help_intent
     from .keybindings import check_action_hotkey, check_hotkey
     from .memory import load_memory
     from .modes import get_active_modes, toggle_mode
+    from .omarchy import discover_agent_skills
     from .output import (
         print_header,
         print_help,
@@ -99,6 +205,8 @@ def run_interactive(config, context_file=None):
     )
 
     agent = RadSimAgent(config, context_file)
+    agent.warm_client_async()
+    _apply_session_data(agent, session_data)
     registry = CommandRegistry()
     agent.command_registry = registry
     set_active_agent(agent)
@@ -107,7 +215,38 @@ def run_interactive(config, context_file=None):
 
     from .user_hooks import fire_session_hooks
 
-    print_header(config.provider, config.model)
+    skill_count = 0
+    if not getattr(config, "no_skills", False):
+        try:
+            skill_count = len(
+                discover_agent_skills(extra_paths=list(getattr(config, "extra_skill_paths", ())))
+            )
+        except Exception:
+            skill_count = 0
+
+    security_level = (
+        "safe"
+        if getattr(config, "safe_mode", False)
+        else get_agent_config_manager().get("security_level", "direct")
+    )
+    print_header(
+        config.provider,
+        config.model,
+        quiet=getattr(config, "quiet_startup", None),
+        reasoning_effort=getattr(config, "reasoning_effort", None),
+        security_level=security_level,
+        skill_count=skill_count,
+    )
+    if getattr(config, "open_tasks_sidebar", False):
+        from .task_sidebar import get_task_sidebar
+
+        opened, msg = get_task_sidebar().open()
+        if not opened:
+            print_info(msg)
+    if session_data:
+        print_info(
+            f"Resumed session {agent.session_id} ({len(agent.messages)} messages)"
+        )
 
     from .extension_loader import get_extension_loader
 
@@ -160,13 +299,23 @@ def run_interactive(config, context_file=None):
             print_info(f"Resumed session. Active Task: {active_task}")
             memory.session_mem.update_activity()
 
+    pending_initial = initial_prompt
     while True:
-        try:
-            active_modes = get_active_modes()
-            user_input = print_prompt(active_modes, registry=registry)
-        except (KeyboardInterrupt, EOFError):
-            print("\nGoodbye!")
-            break
+        if pending_initial is not None:
+            user_input = pending_initial
+            pending_initial = None
+        else:
+            try:
+                active_modes = get_active_modes()
+                user_input = print_prompt(active_modes, registry=registry)
+            except (KeyboardInterrupt, EOFError):
+                import sys as _sys
+
+                _sb = _sys.modules.get("radsim.task_sidebar")
+                if _sb is not None:
+                    _sb.notify_if_open("close")
+                print("\nGoodbye!")
+                break
 
         if not user_input.strip():
             continue
@@ -190,11 +339,11 @@ def run_interactive(config, context_file=None):
                 print_success(f"{message} - teaching in ALL responses enabled")
             else:
                 print_success(message)
-            agent.system_prompt = get_system_prompt(agent.config.provider, agent.config.model)
+            _refresh_agent_prompt(agent)
             continue
 
         if registry.handle_input(user_input, agent):
-            agent.system_prompt = get_system_prompt(agent.config.provider, agent.config.model)
+            _refresh_agent_prompt(agent)
             continue
 
         help_topic = detect_help_intent(user_input)
@@ -208,8 +357,24 @@ def run_interactive(config, context_file=None):
                     {"role": "user", "content": f"[System: The user's name is {user_name}]"}
                 )
 
-            with agent._processing_lock:
-                response = agent.process_message(user_input)
+            expanded_input, attached_files = expand_at_file_mentions(user_input)
+            if attached_files:
+                names = ", ".join(p.name for p in attached_files)
+                print_info(f"Attached: {names}")
+
+            import sys as _sys
+
+            _sb = _sys.modules.get("radsim.task_sidebar")
+            if _sb is not None:
+                _sb.notify_if_open("on_turn_start", user_input)
+            try:
+                with agent._processing_lock:
+                    response = agent.process_message(expanded_input)
+            finally:
+                if _sb is not None:
+                    _sb.notify_if_open("on_turn_end")
+
+            _persist_agent_session(agent)
 
             try:
                 get_runtime_context().get_memory().session_mem.update_activity()
@@ -220,10 +385,14 @@ def run_interactive(config, context_file=None):
                 print_agent_response(response)
 
             print_status_bar(
-                config.model,
+                agent.config.model,
                 agent.usage_stats["input_tokens"],
                 agent.usage_stats["output_tokens"],
                 usage_limits=getattr(agent.client, "usage_limits", None),
+                tokens_per_second=getattr(agent, "_last_tokens_per_second", None),
+                context_percent=_compute_context_percent(agent),
+                provider=agent.config.provider,
+                reasoning_effort=getattr(agent.config, "reasoning_effort", None),
             )
 
         except RateLimitExceeded as error:

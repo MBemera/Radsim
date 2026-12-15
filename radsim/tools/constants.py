@@ -7,7 +7,38 @@ RadSim Principle: Single Source of Truth for Configuration
 # SECURITY CONFIGURATION
 # =============================================================================
 
-# Commands requiring explicit user confirmation
+# Truly destructive / deletion / privilege-escalation commands that still prompt
+# for confirmation in Pi-style direct mode (unless --yes or security_level=off).
+# Everyday developer commands (python3 -c, bash -c, mv, chmod, tee, source,
+# git commit/push/rebase) are intentionally excluded so work flows freely.
+DIRECT_DESTRUCTIVE_COMMANDS = {
+    "rm",
+    "rmdir",
+    "del",
+    "unlink",
+    "shred",
+    "sudo",
+    "su",
+    "doas",
+    "pkexec",
+    "chown",
+    "git reset",
+    "git clean",
+    "docker rm",
+    "docker rmi",
+    "kubectl delete",
+    "crontab -r",
+    "find -delete",
+    "remove-item",
+    "clear-content",
+    "format-volume",
+    "clear-disk",
+    "initialize-disk",
+    "dd",
+    "truncate",
+}
+
+# Commands requiring explicit user confirmation in classic balanced/permissive modes
 DESTRUCTIVE_COMMANDS = {
     "rm",
     "rmdir",
@@ -117,11 +148,11 @@ PROTECTED_PATTERNS = [
 # SIZE LIMITS (named constants to avoid magic numbers)
 # =============================================================================
 
-MAX_FILE_SIZE = 100_000  # 100KB - Maximum file size to read
-MAX_TRUNCATED_SIZE = 20_000  # 20KB - Maximum size for display
-MAX_OUTPUT_SIZE = 50_000  # 50KB - Maximum shell output
-MAX_ERROR_OUTPUT_SIZE = 10_000  # 10KB - Maximum error output
-MAX_SEARCH_RESULTS = 100  # Maximum search results
+MAX_FILE_SIZE = 2_000_000  # 2MB - Maximum file size to read
+MAX_TRUNCATED_SIZE = 50_000  # 50KB - Maximum size for display
+MAX_OUTPUT_SIZE = 100_000  # 100KB - Maximum shell output
+MAX_ERROR_OUTPUT_SIZE = 20_000  # 20KB - Maximum error output
+MAX_SEARCH_RESULTS = 250  # Maximum search results
 MAX_DIRECTORY_ITEMS = 500  # Maximum directory listing items
 MAX_FILES_TO_READ = 20  # Maximum files in read_many_files
 MAX_COMMAND_SIZE = 20_000  # Maximum shell command length

@@ -212,8 +212,35 @@ def is_core_prompt_intact(new_content):
         return False, "Could not verify core prompt integrity"
 
 
+def _is_direct_mode(config=None):
+    """Return True when Pi-style direct execution (no nagging prompts) is active."""
+    if config is not None and getattr(config, "safe_mode", False):
+        return False
+    try:
+        from .agent_config import get_agent_config_manager
+
+        return get_agent_config_manager().is_direct_mode()
+    except Exception:
+        return False
+
+
 def is_path_safe(file_path):
-    """Check if a file path is safe to write to."""
+    """Check if a file path is safe to write to.
+
+    In Pi-style direct mode, only ~/.radsim/.env is blocked so users can freely
+    edit project .env, dotfiles, and ~/.config files. Balanced/restrictive modes
+    enforce all DANGEROUS_PATTERNS.
+    """
+    try:
+        resolved = Path(file_path).expanduser().resolve()
+        if resolved == (Path.home() / ".radsim" / ".env").resolve():
+            return False, "Cannot overwrite RadSim credentials (~/.radsim/.env)"
+    except Exception:
+        pass
+
+    if _is_direct_mode():
+        return True, None
+
     path_lower = file_path.lower()
 
     # Check for dangerous patterns
@@ -283,8 +310,8 @@ def confirm_write(file_path, content, config=None):
         print(f"\nwarning:  BLOCKED: {escape_terminal_controls(reason)}")
         return False
 
-    if config and config.auto_confirm:
-        print(f"  > Auto-writing: {display_file_path}")
+    if (config and config.auto_confirm) or _is_direct_mode(config):
+        print(f"  > Writing: {display_file_path}")
         return True
 
     # Check extension before any learned auto-confirm shortcut.
@@ -446,7 +473,7 @@ def confirm_action(message, config=None):
     otherwise the prompt shows [y/n] so it never promises an
     auto-confirm it cannot deliver.
     """
-    if config and config.auto_confirm:
+    if (config and config.auto_confirm) or _is_direct_mode(config):
         return True
 
     answer = ask_confirmation(message, offer_all=bool(config))

@@ -44,15 +44,20 @@ class RadSimAgent(
 
     def __init__(self, config, context_file=None):
         self.config = config
-        self.client = create_client(
-            config.provider,
-            config.api_key,
-            config.model,
-            reasoning_effort=getattr(config, "reasoning_effort", None),
-        )
+        self._client = None
+        self._client_lock = threading.Lock()
         self.messages = []
-        self.system_prompt = get_system_prompt(config.provider, config.model)
+        self.session_id = None
+        prompt_kwargs = {}
+        if getattr(config, "no_skills", False):
+            prompt_kwargs["no_skills"] = True
+        if getattr(config, "no_context_files", False):
+            prompt_kwargs["no_context_files"] = True
+        if getattr(config, "extra_skill_paths", ()):
+            prompt_kwargs["extra_skill_paths"] = config.extra_skill_paths
+        self.system_prompt = get_system_prompt(config.provider, config.model, **prompt_kwargs)
         self.usage_stats = empty_usage_totals()
+        self._last_tokens_per_second = None
         self.performance_telemetry = PerformanceTelemetry.from_environment()
         self._performance_request_index = 0
 
@@ -131,6 +136,38 @@ class RadSimAgent(
         if context_file:
             self.load_initial_context(context_file)
 
+    @property
+    def client(self):
+        """Lazily construct the provider SDK client on first use (thread-safe)."""
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    self._client = create_client(
+                        self.config.provider,
+                        self.config.api_key,
+                        self.config.model,
+                        reasoning_effort=getattr(self.config, "reasoning_effort", None),
+                    )
+        return self._client
+
+    @client.setter
+    def client(self, value):
+        with self._client_lock:
+            self._client = value
+
+    def warm_client_async(self):
+        """Pre-import and construct the provider SDK client in a background thread."""
+        if self._client is not None:
+            return
+
+        def _warm():
+            try:
+                _ = self.client
+            except Exception:
+                logger.debug("Background client warmup deferred to first request", exc_info=True)
+
+        threading.Thread(target=_warm, name="radsim-client-warm", daemon=True).start()
+
     def start_telegram_processor(self):
         """Start a background thread that auto-processes incoming Telegram messages.
 
@@ -146,18 +183,23 @@ class RadSimAgent(
         self._telegram_processor_started = True
 
 
-def run_single_shot(config, prompt, context_file=None):
+def run_single_shot(config, prompt, context_file=None, *, session_data=None):
     """Run a single-shot command and return the result."""
     from .agent_runtime import run_single_shot as run_single_shot_runtime
 
-    return run_single_shot_runtime(config, prompt, context_file)
+    return run_single_shot_runtime(config, prompt, context_file, session_data=session_data)
 
 
-def run_interactive(config, context_file=None):
+def run_interactive(config, context_file=None, *, session_data=None, initial_prompt=None):
     """Run the interactive conversation loop."""
     from .agent_runtime import run_interactive as run_interactive_runtime
 
-    return run_interactive_runtime(config, context_file)
+    return run_interactive_runtime(
+        config,
+        context_file,
+        session_data=session_data,
+        initial_prompt=initial_prompt,
+    )
 
 
 def print_tools_list():

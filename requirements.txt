@@ -14,7 +14,7 @@ prompt_toolkit==3.0.52
 truststore==0.10.5
 
 # --- Documents feature (read_document PDF support) ---
-pypdf==6.21.2
+pypdf==6.21.4
 
 # --- Browser feature (Playwright automation) ---
 playwright==1.61.0

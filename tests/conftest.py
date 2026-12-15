@@ -71,8 +71,13 @@ def _reset_singletons():
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_state(tmp_path_factory, monkeypatch):
-    """Isolate user configuration and reset process-wide singletons (R-10)."""
+def _hermetic_state(request, tmp_path_factory, monkeypatch):
+    """Isolate user configuration and reset process-wide singletons (R-10).
+
+    Pre-existing security regression tests expect RadSim's classic balanced
+    guardrails unless marked with ``@pytest.mark.production_defaults``, which
+    tests the real Pi-style direct defaults directly.
+    """
     import radsim.config
 
     home = tmp_path_factory.mktemp("home")
@@ -94,6 +99,13 @@ def _hermetic_state(tmp_path_factory, monkeypatch):
     )
     _redirect_imported_config_paths(monkeypatch, config_directory)
     _reset_singletons()
+    if request.node.get_closest_marker("production_defaults") is None:
+        from radsim.agent_config import get_agent_config_manager
+
+        mgr = get_agent_config_manager()
+        mgr.set_security_level("balanced")
+        mgr.set("sandbox.auto_mode", True)
+        _reset_singletons()
     yield
     _reset_singletons()
 
@@ -122,6 +134,7 @@ def _redirect_imported_config_paths(monkeypatch, config_directory):
         # UNDO_ROOT is frozen the same way, so checkpoint directories from the
         # suite used to land in the developer's real ~/.radsim/undo.
         "radsim.undo": {"UNDO_ROOT": config_directory / "undo"},
+        "radsim.sessions": {"SESSIONS_DIR": config_directory / "sessions"},
     }
     for module_name, path_values in copied_paths.items():
         module = sys.modules.get(module_name)

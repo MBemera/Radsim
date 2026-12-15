@@ -12,6 +12,7 @@ from .output import (
     print_info,
     print_labeled_values,
     print_numbered_options,
+    print_success,
     print_titled_block,
 )
 
@@ -498,10 +499,11 @@ class CoreCommandHandlersMixin:
         print_block(lines, blank_after=False)
 
     def _cmd_theme(self, agent, args=None):
-        """Pick and persist the UI color palette."""
+        """Pick and persist the UI color palette (supports `/theme <name>` directly)."""
         from . import ui
         from .theme import (
             PALETTES,
+            get_palette_info,
             load_active_palette_name,
             save_palette_selection,
         )
@@ -509,13 +511,28 @@ class CoreCommandHandlersMixin:
         current = load_active_palette_name()
         palette_keys = list(PALETTES.keys())
 
+        if args:
+            requested = str(args[0]).strip().lower()
+            if requested in PALETTES:
+                save_palette_selection(requested)
+                ui.reload_theme()
+                info = get_palette_info(requested)
+                lines = (
+                    f"  ok Palette set to: {info['label']}",
+                    "    (saved — applies now and on future launches)",
+                )
+                print_block(lines, blank_after=False)
+                return
+            print_error(f"Unknown palette '{requested}'. Available: {', '.join(palette_keys)}")
+            return
+
         print_numbered_options(
             "UI Palette:",
             [
                 (
-                    f"{PALETTES[key]['label']}{' (current)' if key == current else ''}",
-                    PALETTES[key]["description"],
-                    _render_palette_swatch(PALETTES[key]["colors"]),
+                    f"{get_palette_info(key)['label']}{' (current)' if key == current else ''}",
+                    get_palette_info(key)["description"],
+                    _render_palette_swatch(get_palette_info(key)["colors"]),
                 )
                 for key in palette_keys
             ],
@@ -532,21 +549,103 @@ class CoreCommandHandlersMixin:
             _preview_all_palettes()
             return
 
-        try:
-            index = int(raw) - 1
-            if not 0 <= index < len(palette_keys):
+        if raw in PALETTES:
+            selected_key = raw
+        else:
+            try:
+                index = int(raw) - 1
+                if not 0 <= index < len(palette_keys):
+                    print("  Invalid choice.")
+                    return
+                selected_key = palette_keys[index]
+            except ValueError:
                 print("  Invalid choice.")
                 return
-            selected_key = palette_keys[index]
-        except ValueError:
-            print("  Invalid choice.")
-            return
 
         save_palette_selection(selected_key)
         ui.reload_theme()
+        info = get_palette_info(selected_key)
 
-        lines = (f"  ok Palette set to: {PALETTES[selected_key]['label']}", "    (saved — applies now and on future launches)")
+        lines = (
+            f"  ok Palette set to: {info['label']}",
+            "    (saved — applies now and on future launches)",
+        )
         print_block(lines, blank_after=False)
+
+    def _cmd_thinking(self, agent, args=None):
+        """View or change reasoning/thinking effort mid-session (Pi-style shortcut)."""
+        from .config import REASONING_EFFORT_LEVELS, resolve_reasoning_effort, save_reasoning_effort
+
+        if not args:
+            current = getattr(agent.config, "reasoning_effort", "medium")
+            print_info(f"Thinking effort: {current}")
+            print_info("Usage: /thinking <off|minimal|low|medium|high|xhigh|max>")
+            return
+
+        requested = str(args[0]).strip().lower()
+        if requested == "off":
+            requested = "none"
+        if requested not in REASONING_EFFORT_LEVELS:
+            print_error(
+                f"Unknown thinking level '{requested}'. "
+                f"Expected: off, minimal, low, medium, high, xhigh, max"
+            )
+            return
+
+        resolved = resolve_reasoning_effort(agent.config.provider, agent.config.model, requested)
+        save_reasoning_effort(resolved)
+        agent.config.reasoning_effort = resolved
+        if hasattr(agent.client, "reasoning_effort"):
+            agent.client.reasoning_effort = resolved
+        print_success(f"Thinking effort set to: {resolved}")
+
+    def _cmd_direct(self, agent, args=None):
+        """Switch to Pi-style direct mode (no repetitive prompts, full shell & FS access)."""
+        from .agent_config import get_agent_config_manager
+
+        agent.config.safe_mode = False
+        get_agent_config_manager().set_security_level("direct")
+        print_success("Direct mode ON (Pi-style: full shell & filesystem access, no prompts; catastrophic commands stay blocked)")
+
+    def _cmd_safe(self, agent, args=None):
+        """Switch to confirmation-prompted safe mode (balanced preset, CWD-scoped)."""
+        from .agent_config import get_agent_config_manager
+
+        agent.config.safe_mode = True
+        agent.config.auto_confirm = False
+        get_agent_config_manager().set_security_level("balanced")
+        print_success("Safe mode ON (confirmations required for writes/shell, scoped to current directory)")
+
+    def _cmd_resume(self, agent, args=None):
+        """Resume a previously saved conversation session."""
+        from .menu import interactive_menu
+        from .sessions import list_sessions, load_session
+
+        if args:
+            loaded = load_session(args[0])
+            if not loaded:
+                print_error(f"Session '{args[0]}' not found.")
+                return
+        else:
+            sessions = list_sessions(limit=15)
+            if not sessions:
+                print_info("No saved sessions found yet.")
+                return
+            options = [
+                (s["id"], f"{s['id']}  {s.get('title', '(untitled)')[:52]}")
+                for s in sessions
+            ]
+            chosen = interactive_menu("RESUME SESSION", options)
+            if not chosen:
+                return
+            loaded = load_session(chosen)
+            if not loaded:
+                print_error("Could not load selected session.")
+                return
+
+        agent.session_id = loaded.get("id")
+        agent.messages = list(loaded.get("messages", []))
+        print_success(f"Resumed session {agent.session_id} ({len(agent.messages)} messages)")
 
     def _cmd_font(self, agent, args=None):
         """Pick and persist the font/glyph profile."""
@@ -892,6 +991,41 @@ class CoreCommandHandlersMixin:
                 )
         except Exception:
             logger.debug("Recording the revert for learning failed", exc_info=True)
+
+    def _cmd_tasks(self, agent, args=None):
+        """Toggle or control the right-side live task & activity panel."""
+        from .task_sidebar import get_task_sidebar
+
+        sidebar = get_task_sidebar()
+        sub = (args[0].strip().lower() if args else "")
+
+        if sub in ("clear", "reset"):
+            sidebar.clear_activity()
+            print_success("Cleared task bar activity log.")
+            return
+
+        if sub in ("off", "close", "hide"):
+            sidebar.close()
+            print_info("Task bar closed.")
+            return
+
+        if sub in ("on", "open", "show"):
+            opened, msg = sidebar.open()
+            if opened:
+                print_success(msg)
+            else:
+                print_info(msg)
+                print(sidebar.render_inline_snapshot())
+            return
+
+        # Default: toggle
+        opened, msg = sidebar.toggle()
+        if opened:
+            print_success(msg)
+        else:
+            print_info(msg)
+            if not msg.startswith("Task bar closed"):
+                print(sidebar.render_inline_snapshot())
 
 
 def _extract_last_code_block(text):

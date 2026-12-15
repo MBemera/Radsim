@@ -441,10 +441,10 @@ class LearningCommandHandlersMixin:
         from .agent_config import get_agent_config_manager
         from .tools.sandbox import sandbox_available
 
-        if not get_agent_config_manager().get("sandbox.auto_mode", True):
+        if not get_agent_config_manager().get("sandbox.auto_mode", False):
             return "off (disabled in settings)"
         if not sandbox_available():
-            return "off (needs macOS sandbox-exec)"
+            return "off (needs macOS sandbox-exec or Linux bwrap)"
         if not agent.config.auto_confirm:
             return "idle (applies in auto mode)"
         return "active"
@@ -454,7 +454,7 @@ class LearningCommandHandlersMixin:
         from .agent_config import get_agent_config_manager
 
         config_mgr = get_agent_config_manager()
-        current = bool(config_mgr.get("sandbox.auto_mode", True))
+        current = bool(config_mgr.get("sandbox.auto_mode", False))
         wanted = self._read_switch_argument(args)
         if wanted is None:
             title = f"SANDBOX (current: {'ON' if current else 'OFF'})"
@@ -1123,20 +1123,32 @@ class LearningCommandHandlersMixin:
             print_error(result.get("error", "Failed to add skill"))
 
     def _skill_list(self, args):
-        """Print all active skills."""
+        """Print all active custom skills and discovered SKILL.md files."""
+        from .omarchy import discover_agent_skills
         from .skills import list_skills
 
         skills = list_skills()
+        discovered = discover_agent_skills()
+        lines = []
         if skills:
-            lines = []
+            lines.append("  Custom Instructions (~/.radsim/skills.json):")
             for index, skill in enumerate(skills, 1):
-                lines.append(f"  {index}. {skill['instruction']}")
+                lines.append(f"    {index}. {skill['instruction']}")
                 if skill.get("category"):
-                    lines.append(f"     Category: {skill['category']}")
-            footer = (f"  Total: {len(skills)} skill(s)",)
-        else:
+                    lines.append(f"       Category: {skill['category']}")
+        if discovered:
+            if lines:
+                lines.append("")
+            lines.append("  Discovered Agent Skills (SKILL.md):")
+            for skill in discovered:
+                lines.append(f"    • {skill.name} [{skill.source}] — {skill.path}")
+        if not lines:
             lines = ["  No skills configured."]
             footer = ()
+        else:
+            footer = (
+                f"  Total: {len(skills)} custom instruction(s), {len(discovered)} discovered SKILL.md",
+            )
         print_titled_block("ACTIVE SKILLS", lines, footer=footer)
 
     def _skill_remove(self, args):

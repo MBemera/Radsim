@@ -107,6 +107,14 @@ class TodoTracker:
             }
 
         self._items = new_items
+        try:
+            import sys
+
+            sidebar_mod = sys.modules.get("radsim.task_sidebar")
+            if sidebar_mod is not None:
+                sidebar_mod.notify_if_open("on_todos_changed")
+        except Exception:
+            pass
         return self.read()
 
 

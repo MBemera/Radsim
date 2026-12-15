@@ -6,10 +6,16 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from .tools import command_analysis, powershell_analysis
+from .tools import command_analysis
 from .tools.constants import DESTRUCTIVE_COMMANDS
-from .tools.powershell_parser import PowerShellParserError, parse_powershell
 from .tools.validation import is_secret_read_path, validate_shell_command
+
+
+def parse_powershell(*args, **kwargs):
+    """Lazily invoke PowerShell parser (keeps module monkeypatchable without boot cost)."""
+    from .tools.powershell_parser import parse_powershell as _parse
+
+    return _parse(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -314,6 +320,9 @@ def _classify_powershell_command(command, directory, test_path):
         valid, _reason = validate_shell_command(command)
         if not valid:
             return RequestClassification("ask", "Test path needs explicit approval")
+    from .tools import powershell_analysis
+    from .tools.powershell_parser import PowerShellParserError
+
     if powershell_analysis.is_destructive(command, DESTRUCTIVE_COMMANDS):
         return RequestClassification("block", "Destructive or privileged command")
     try:
@@ -401,6 +410,8 @@ def _collect_cmdlet_arguments(grammar, command):
 
 def _receives_file_objects(command, parsed):
     """Return True when an earlier command in the pipeline emits files (Select-String would read them)."""
+    from .tools import powershell_analysis
+
     return any(
         other.pipeline_id == command.pipeline_id
         and other.pipeline_index < command.pipeline_index

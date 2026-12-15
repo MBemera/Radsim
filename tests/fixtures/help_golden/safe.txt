@@ -1,0 +1,21 @@
+
+  ╭─────────────────────────────────────────────╮
+  │  /safe                                      │
+  │  Safe Mode                                  │
+  ╰─────────────────────────────────────────────╯
+
+  Summary:
+    Switch to confirmation-prompted balanced mode scoped to the current directory.
+
+  Usage:
+    /safe
+
+  Details:
+    Restores classic RadSim confirmations for file writes, deletes, git
+    writes, and shell commands, and scopes file paths to the active project.
+
+  Examples:
+    $ /safe
+
+  Related: /direct  /settings
+

@@ -40,12 +40,47 @@ def clear_path_validation_cache():
         _PATH_CACHE["resolved_cwd"] = None
 
 
-def validate_path(file_path, allow_outside=False):
-    """Ensure path is safe and within project directory.
+def _allows_outside_cwd():
+    """Return True when agent settings allow accessing paths outside CWD."""
+    try:
+        from ..agent_config import get_agent_config_manager
+
+        return get_agent_config_manager().allows_outside_cwd()
+    except Exception:
+        return False
+
+
+def _strict_shell_validation_enabled():
+    """Return True when strict POSIX shell syntax bans are enabled."""
+    try:
+        from ..agent_config import get_agent_config_manager
+
+        return get_agent_config_manager().strict_shell_validation()
+    except Exception:
+        return True
+
+
+def _is_direct_security_mode():
+    """Return True when Pi-style direct mode is active."""
+    try:
+        from ..agent_config import get_agent_config_manager
+
+        return get_agent_config_manager().is_direct_mode()
+    except Exception:
+        return False
+
+
+def validate_path(file_path, allow_outside=None):
+    """Ensure path is safe and (when CWD-scoped) within project directory.
+
+    Expands ``~`` home prefixes so paths like ``~/.config/hypr/bindings.lua``
+    and ``~/.agents/skills/omarchy/SKILL.md`` resolve naturally.
 
     Args:
         file_path: The path to validate
-        allow_outside: If True, allows paths outside CWD (requires confirmation)
+        allow_outside: Explicit override; when None, follows agent config
+            ``workspace.allow_outside_cwd`` (True in Pi-style direct mode,
+            False in balanced/restrictive modes).
 
     Returns:
         Tuple of (is_safe, resolved_path, error_message)
@@ -60,13 +95,15 @@ def validate_path(file_path, allow_outside=False):
         if not file_path.strip():
             return False, None, "Path cannot be empty"
 
-        path = Path(file_path).resolve()
+        path = Path(file_path).expanduser().resolve()
         cwd = _get_resolved_cwd()
+
+        effective_allow_outside = _allows_outside_cwd() if allow_outside is None else bool(allow_outside)
 
         # Check if path is inside cwd
         is_inside = path == cwd or cwd in path.parents
 
-        if not is_inside and not allow_outside:
+        if not is_inside and not effective_allow_outside:
             return False, None, f"Access denied: '{file_path}' is outside project directory"
 
         return True, path, None
@@ -77,25 +114,24 @@ def validate_path(file_path, allow_outside=False):
 def is_protected_path(file_path, resolved_path=None):
     """Check if a file path matches protected write patterns.
 
-    Checks the caller-supplied string and, when given, the canonical
-    resolved path. Passing the resolved path is what closes the symlink
-    bypass (R-03): a benign-looking name that resolves to a protected
-    target (``safe.txt`` → ``.env``) is still caught.
-
-    Args:
-        file_path: Path to check (as supplied by the caller)
-        resolved_path: Optional canonical/resolved path to also check
-
-    Returns:
-        Tuple of (is_protected, reason)
+    RadSim's own ~/.radsim/.env credential store is always protected.
+    In balanced/restrictive modes, all PROTECTED_PATTERNS are also enforced.
+    In Pi-style direct mode, ordinary project/config files (.env, etc.)
+    remain editable just like in Pi.
     """
     candidates = [str(file_path)]
     if resolved_path is not None:
         candidates.append(str(resolved_path))
 
+    radsim_dir = (Path.home() / ".radsim").resolve()
+    direct_mode = _is_direct_security_mode()
+
     for candidate in candidates:
-        if Path(candidate).expanduser().resolve().is_relative_to(Path.home() / ".radsim"):
+        resolved_candidate = Path(candidate).expanduser().resolve()
+        if resolved_candidate.is_relative_to(radsim_dir):
             return True, "RadSim settings and credentials are controlled by the user"
+        if direct_mode:
+            continue
         path_lower = candidate.lower()
         for pattern in PROTECTED_PATTERNS:
             if fnmatch.fnmatch(path_lower, f"*{pattern}*"):
@@ -267,27 +303,42 @@ def validate_shell_command(command, working_dir=None, environment=None):
     if command_analysis.shell_is_powershell():
         return _validate_powershell_command(command, working_dir, environment)
 
-    # Phase 1: reject dangerous syntax on the raw string (catches
-    # substitution even inside quotes, before we parse).
-    is_safe, rejection_reason = _check_for_dangerous_characters(command)
-    if not is_safe:
-        return False, rejection_reason
+    if "\x00" in command:
+        return False, "Null bytes are forbidden in commands"
 
-    # Phase 2: parse into structural tokens.
-    try:
-        tokens = command_analysis.tokenize(command)
-    except ValueError:
-        return False, "Invalid command format"
+    if _strict_shell_validation_enabled():
+        # Phase 1: reject dangerous syntax on the raw string (catches
+        # substitution even inside quotes, before we parse).
+        is_safe, rejection_reason = _check_for_dangerous_characters(command)
+        if not is_safe:
+            return False, rejection_reason
 
-    if not tokens:
-        return False, "Empty command"
+        # Phase 2: parse into structural tokens.
+        try:
+            tokens = command_analysis.tokenize(command)
+        except ValueError:
+            return False, "Invalid command format"
 
-    is_safe, rejection_reason = _check_tokens(tokens)
-    if not is_safe:
-        return False, rejection_reason
+        if not tokens:
+            return False, "Empty command"
 
-    # Phase 3: enforce the command policy per segment. Fail closed if the
-    # policy cannot render a decision.
+        is_safe, rejection_reason = _check_tokens(tokens)
+        if not is_safe:
+            return False, rejection_reason
+    else:
+        # Pi-style direct shell execution: allow full POSIX shell syntax
+        # ($VAR, $(...), backticks, multiline scripts/heredocs, loops,
+        # subshells, inline python/bash, relative paths) while still
+        # blocking control-character spoofing and catastrophic commands.
+        if any(
+            is_unsafe_terminal_character(ch)
+            for ch in command
+            if ch not in ("\n", "\r", "\t")
+        ):
+            return False, "Terminal control characters are forbidden in commands"
+
+    # Phase 3: enforce the command policy (catastrophic commands stay blocked
+    # at every security level). Fail closed if the policy cannot decide.
     is_allowed, reason = _check_command_policy(command)
     if not is_allowed:
         return False, reason

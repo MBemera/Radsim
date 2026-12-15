@@ -84,6 +84,7 @@ class TestSecuritySwitches:
 
     def test_toggled_switch_persists_across_restarts(self, tmp_path):
         manager = make_manager(tmp_path)
+        manager.set_security_level("balanced")
         states = {switch["key"]: switch["value"] for switch in manager.get_security_switches()}
         states["confirmations.shell_commands"] = False
 

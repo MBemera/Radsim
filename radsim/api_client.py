@@ -951,6 +951,58 @@ class OpenRouterClient(OpenAIClient):
         return supported
 
 
+class RunPodClient(OpenAIClient):
+    """OpenAI-compatible client for local/open-weight models running on RunPod GPUs.
+
+    Supports both:
+    - RunPod GPU Pod proxy URLs (https://<pod_id>-8000.proxy.runpod.net/v1)
+    - RunPod Serverless vLLM endpoints (https://api.runpod.ai/v2/<endpoint_id>/openai/v1)
+    """
+
+    MAX_OUTPUT_TOKENS_PARAM = "max_tokens"
+    PROVIDER_NAME = "runpod"
+
+    def __init__(
+        self,
+        api_key=None,
+        model="Qwen/Qwen2.5-Coder-32B-Instruct",
+        timeout=DEFAULT_TIMEOUT_SECONDS,
+        reasoning_effort=None,
+        base_url=None,
+    ):
+        try:
+            import openai
+        except ImportError:
+            raise ImportError("Install openai: pip install openai") from None
+
+        from .runpod import discover_models, resolve_runpod_base_url
+
+        resolved_url = resolve_runpod_base_url(base_url)
+        if not resolved_url:
+            raise ValueError(
+                "RunPod endpoint not configured. Run `radsim runpod connect <pod_id>`, "
+                "`radsim runpod launch --model <hf_model>`, or set RUNPOD_BASE_URL / "
+                "RUNPOD_ENDPOINT_ID / RUNPOD_POD_ID."
+            )
+
+        self.base_url = resolved_url
+        self.client = openai.OpenAI(
+            api_key=api_key or "EMPTY",
+            base_url=resolved_url,
+            timeout=timeout,
+        )
+        chosen_model = model
+        if not chosen_model or chosen_model == "auto":
+            discovered = discover_models(resolved_url, api_key=api_key)
+            chosen_model = discovered[0] if discovered else "Qwen/Qwen2.5-Coder-32B-Instruct"
+        self.model = chosen_model
+        self.reasoning_effort = reasoning_effort
+
+    def _apply_reasoning(self, kwargs):
+        """Local vLLM/SGLang servers generally do not accept OpenAI reasoning_effort."""
+        return kwargs
+
+
 def create_client(
     provider,
     api_key,
@@ -974,6 +1026,7 @@ def create_client(
         "claude": ClaudeClient,
         "openai": OpenAIClient,
         "openrouter": OpenRouterClient,
+        "runpod": RunPodClient,
     }
 
     if provider not in clients:

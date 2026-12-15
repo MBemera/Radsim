@@ -730,21 +730,22 @@ def _moves_root_to_null(head_names, arguments):
     }
 
 
-def _segment_is_catastrophic(segment):
+def _segment_is_catastrophic(segment, *, strict=True):
     """Return True for structurally recognizable catastrophic operations."""
-    if any(has_brace_expansion(token) for token in segment):
-        return True
-    if has_unanalyzable_execution(segment):
-        return True
+    if strict:
+        if any(has_brace_expansion(token) for token in segment):
+            return True
+        if has_unanalyzable_execution(segment):
+            return True
 
     effective = effective_command_tokens(segment)
-    if not effective or has_ambiguous_command_head(segment):
-        return has_ambiguous_command_head(segment)
+    if not effective or (strict and has_ambiguous_command_head(segment)):
+        return strict and has_ambiguous_command_head(segment)
 
     head_names = program_names(effective[0])
     arguments = effective[1:]
     privileged = _privileged_command_tokens(effective)
-    if privileged and _segment_is_catastrophic(privileged):
+    if privileged and _segment_is_catastrophic(privileged, strict=strict):
         return True
     if _has_rm_destruction(head_names, arguments):
         return True
@@ -759,13 +760,13 @@ def _segment_is_catastrophic(segment):
     return any(_is_device_target(target) for target in _redirection_targets(segment))
 
 
-def is_catastrophic_command(command):
+def is_catastrophic_command(command, *, strict=True):
     """Return True when a command must be blocked without an override."""
     try:
         segments = split_into_segments(tokenize(command))
     except ValueError:
-        return True
-    return any(_segment_is_catastrophic(segment) for segment in segments)
+        return strict
+    return any(_segment_is_catastrophic(segment, strict=strict) for segment in segments)
 
 
 def is_destructive_command(command, destructive_commands):
@@ -800,13 +801,13 @@ def shell_is_powershell():
     return os.name == "nt"
 
 
-def catastrophic_shell_reason(command, powershell_context=None):
+def catastrophic_shell_reason(command, powershell_context=None, *, strict=True):
     """Return why a command is catastrophic in this platform's shell, or None."""
     if shell_is_powershell():
         from .powershell_analysis import catastrophic_reason
 
         return catastrophic_reason(command, powershell_context)
-    if is_catastrophic_command(command):
+    if is_catastrophic_command(command, strict=strict):
         return "Command is a catastrophic operation"
     return None
 

@@ -1,0 +1,26 @@
+
+  ╭─────────────────────────────────────────────╮
+  │  /thinking                                  │
+  │  Thinking Effort                            │
+  ╰─────────────────────────────────────────────╯
+
+  Summary:
+    View or change the reasoning/thinking effort level mid-session.
+
+  Usage:
+    /thinking
+    /thinking <off|minimal|low|medium|high|xhigh|max>
+
+  Details:
+    Adjusts the model's reasoning effort and saves it for future sessions:
+    
+      • (no args) — Show current thinking effort
+      • <level>   — Switch to off, minimal, low, medium, high, xhigh, or max
+
+  Examples:
+    $ /thinking
+    $ /thinking high
+    $ /thinking off
+
+  Related: /settings  /switch
+

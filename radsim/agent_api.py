@@ -5,7 +5,6 @@ import logging
 import time
 
 from .agent_constants import READ_ONLY_TOOLS
-from .learning import flush_tool_optimizer, record_error, track_tool_execution
 from .output import (
     Spinner,
     finish_stream,
@@ -27,12 +26,32 @@ from .tool_router import (
     tools_in_group,
 )
 from .tool_scheduler import plan_parallel_group, run_parallel_group
-from .tools import TOOL_DEFINITIONS
 from .usage import accumulate_usage
 
 logger = logging.getLogger(__name__)
 
 MAX_SERIALIZED_TOOL_RESULT_CHARS = 100_000
+
+
+def track_tool_execution(*args, **kwargs):
+    """Lazily forward tool telemetry to radsim.learning (keeps module monkeypatchable)."""
+    from .learning import track_tool_execution as _track
+
+    return _track(*args, **kwargs)
+
+
+def record_error(*args, **kwargs):
+    """Lazily forward error telemetry to radsim.learning (keeps module monkeypatchable)."""
+    from .learning import record_error as _record
+
+    return _record(*args, **kwargs)
+
+
+def flush_tool_optimizer(*args, **kwargs):
+    """Lazily flush buffered learning events (keeps module monkeypatchable)."""
+    from .learning import flush_tool_optimizer as _flush
+
+    return _flush(*args, **kwargs)
 
 
 def serialize_tool_result(result):
@@ -104,9 +123,12 @@ class AgentApiMixin:
 
     def _get_all_tools(self):
         """Return native tool definitions plus any MCP tools."""
+        from .tools import TOOL_DEFINITIONS
+
         tools = list(TOOL_DEFINITIONS)
-        if self._mcp_manager:
-            mcp_tools = self._mcp_manager.get_all_tools()
+        mcp_manager = getattr(self, "_mcp_manager", None)
+        if mcp_manager:
+            mcp_tools = mcp_manager.get_all_tools()
             if mcp_tools:
                 tools.extend(mcp_tools)
         return _without_locked_subagent_tools(tools, getattr(self.config, "provider", None))
@@ -181,8 +203,17 @@ class AgentApiMixin:
         from .context_budget import DEFAULT_CONTEXT_OUTPUT_RESERVE_TOKENS
 
         prompt_started_at = time.perf_counter()
+        prompt_kwargs = {}
+        if getattr(self.config, "no_skills", False):
+            prompt_kwargs["no_skills"] = True
+        if getattr(self.config, "no_context_files", False):
+            prompt_kwargs["no_context_files"] = True
+        if getattr(self.config, "extra_skill_paths", ()):
+            prompt_kwargs["extra_skill_paths"] = self.config.extra_skill_paths
         self.system_prompt = get_system_prompt(
-            getattr(self.config, "provider", None), getattr(self.config, "model", None)
+            getattr(self.config, "provider", None),
+            getattr(self.config, "model", None),
+            **prompt_kwargs,
         )
         prompt_construction_ms = (time.perf_counter() - prompt_started_at) * 1000
         self.check_and_prune()
@@ -221,6 +252,7 @@ class AgentApiMixin:
         spinner.start()
         provider_started_at = time.perf_counter()
         first_chunk_ms = None
+        first_token_at = None
 
         try:
             if self.config.stream:
@@ -239,7 +271,9 @@ class AgentApiMixin:
                         break
 
                     if first_chunk:
-                        first_chunk_ms = (time.perf_counter() - provider_started_at) * 1000
+                        now = time.perf_counter()
+                        first_chunk_ms = (now - provider_started_at) * 1000
+                        first_token_at = now
                         spinner.stop()
                         print()
                         first_chunk = False
@@ -257,6 +291,11 @@ class AgentApiMixin:
 
                 if response is None:
                     response = {"content": [], "stop_reason": "error", "usage": {}}
+                elif first_token_at is not None:
+                    stream_seconds = time.perf_counter() - first_token_at
+                    out_tokens = response.get("usage", {}).get("output_tokens", 0)
+                    if stream_seconds >= 0.25 and out_tokens > 0:
+                        self._last_tokens_per_second = out_tokens / stream_seconds
             else:
                 response = self.client.chat(
                     messages=self.messages,
@@ -533,7 +572,8 @@ class AgentApiMixin:
                 if self._task_outcome_tracker is not None:
                     self._task_outcome_tracker.mark_cancelled()
 
-            if getattr(self, "_blocked_tool_count", 0) >= 3:
+            direct_mode = hasattr(self, "_is_direct_execution") and self._is_direct_execution()
+            if not direct_mode and getattr(self, "_blocked_tool_count", 0) >= 3:
                 tool_results.append(
                     {
                         "type": "tool_result",
@@ -594,6 +634,12 @@ class AgentApiMixin:
             tool_start_time = time.perf_counter()
             tool_handle = None
 
+            import sys as _sys
+
+            _sidebar_mod = _sys.modules.get("radsim.task_sidebar")
+            if _sidebar_mod is not None and index not in completed:
+                _sidebar_mod.notify_if_open("on_tool_start", tool_id, tool_name, tool_input)
+
             if self.config.verbose or tool_name in READ_ONLY_TOOLS:
                 tool_handle = print_tool_call(tool_name, tool_input, style="compact")
 
@@ -612,6 +658,15 @@ class AgentApiMixin:
                 duration_ms = (time.perf_counter() - tool_start_time) * 1000
             tool_success = result.get("success", False)
             tool_error = str(result.get("error") or "") if not tool_success else ""
+            if _sidebar_mod is not None:
+                _sidebar_mod.notify_if_open(
+                    "on_tool_finish",
+                    tool_id,
+                    tool_name,
+                    success=tool_success,
+                    duration_ms=duration_ms,
+                    tool_input=tool_input,
+                )
             if result.get("blocked") or tool_error.startswith("BLOCKED:"):
                 self._blocked_tool_count = getattr(self, "_blocked_tool_count", 0) + 1
 
@@ -690,7 +745,8 @@ class AgentApiMixin:
         # tool_result blocks must precede other content in the user message.
         self.messages.append({"role": "user", "content": tool_results + image_blocks})
 
-        if getattr(self, "_blocked_tool_count", 0) >= 3:
+        direct_mode = hasattr(self, "_is_direct_execution") and self._is_direct_execution()
+        if not direct_mode and getattr(self, "_blocked_tool_count", 0) >= 3:
             return "Stopped after three permission refusals this turn. Blocked actions were not executed. Review the refusals before continuing; earlier successful actions may have changed files."
 
         if user_rejected:

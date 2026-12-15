@@ -281,7 +281,7 @@ class SubAgentPolicyBroker:
         from .tools.validation import is_secret_read_path, validate_path
 
         for candidate in _collect_paths(tool_input):
-            is_safe, resolved, error = validate_path(candidate)
+            is_safe, resolved, error = validate_path(candidate, allow_outside=False)
             if not is_safe:
                 raise SubAgentPolicyDenial(error or f"path '{candidate}' is outside the project")
 

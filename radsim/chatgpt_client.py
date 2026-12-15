@@ -172,7 +172,7 @@ class ChatGPTClient(BaseAPIClient):
             "input": build_input_items(messages),
             "store": False,
             "stream": True,
-            "parallel_tool_calls": False,
+            "parallel_tool_calls": True,
             "prompt_cache_key": self.session_id,
         }
         if system_prompt:

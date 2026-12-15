@@ -77,3 +77,6 @@ panning_sessions/
 
 # Local agent handoff, not shared
 uptodate.md
+
+# Lean 4 build artifacts
+formal/.lake/

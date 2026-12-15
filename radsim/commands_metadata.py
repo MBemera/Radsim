@@ -510,6 +510,49 @@ DEFAULT_COMMAND_SPECS = [
         examples=["/telegram setup", "/tg test", "/telegram send Task done!"],
         related=["/settings"],
     ),
+    _command(["/thinking"], "_cmd_thinking", "Set thinking/reasoning effort level", "configuration",
+        accepts_args=True, telegram_safe=False,
+        title="Thinking Effort",
+        summary="View or change the reasoning/thinking effort level mid-session.",
+        usage=["/thinking", "/thinking <off|minimal|low|medium|high|xhigh|max>"],
+        details="Adjusts the model's reasoning effort and saves it for future sessions:\n\n"
+            "  • (no args) — Show current thinking effort\n"
+            "  • <level>   — Switch to off, minimal, low, medium, high, xhigh, or max",
+        examples=["/thinking", "/thinking high", "/thinking off"],
+        related=["/settings", "/switch"],
+    ),
+    _command(["/direct"], "_cmd_direct", "Enable Pi-style direct execution mode", "configuration",
+        accepts_args=False, telegram_safe=False,
+        title="Direct Mode",
+        summary="Switch to Pi-style direct mode with no repetitive confirmation prompts.",
+        usage=["/direct"],
+        details="Enables full POSIX shell syntax, full filesystem access (including\n"
+            "~/.config and shared skills), and direct tool execution.\n"
+            "Catastrophic commands (rm -rf /, mkfs, disk wipes) remain blocked.",
+        examples=["/direct"],
+        related=["/safe", "/settings"],
+    ),
+    _command(["/safe"], "_cmd_safe", "Enable confirmation-prompted safe mode", "configuration",
+        accepts_args=False, telegram_safe=False,
+        title="Safe Mode",
+        summary="Switch to confirmation-prompted balanced mode scoped to the current directory.",
+        usage=["/safe"],
+        details="Restores classic RadSim confirmations for file writes, deletes, git\n"
+            "writes, and shell commands, and scopes file paths to the active project.",
+        examples=["/safe"],
+        related=["/direct", "/settings"],
+    ),
+    _command(["/resume"], "_cmd_resume", "Resume a saved conversation session", "session",
+        accepts_args=True, telegram_safe=False,
+        title="Resume Session",
+        summary="Load a previously saved conversation session from ~/.radsim/sessions/.",
+        usage=["/resume", "/resume <session-id>"],
+        details="Restores message history from a saved session:\n\n"
+            "  • (no args)    — Pick from recent sessions interactively\n"
+            "  • <session-id> — Load by exact ID, unique prefix, or path",
+        examples=["/resume", "/resume 20261214"],
+        related=["/clear", "/new"],
+    ),
     _command(["/auto"], "_cmd_auto", "Turn auto mode on or off", "configuration",
         accepts_args=True, telegram_safe=False,
         title="Auto Mode",
@@ -776,6 +819,19 @@ DEFAULT_COMMAND_SPECS = [
             "All MCP tools require confirmation unless auto_confirm is enabled.",
             "Set autoConnect: true in config to connect on startup.",
         ],
+    ),
+    _command(["/tasks", "/sidebar", "/panel"], "_cmd_tasks", "Toggle the right-side live task & activity bar", "display",
+        accepts_args=True, telegram_safe=False,
+        title="Right-Side Task Bar",
+        summary="Open or close a live right-hand side panel showing tasks, progress, tool activity, and background jobs.",
+        usage=["/tasks", "/tasks on", "/tasks off", "/tasks clear"],
+        details="Pins a live task & activity panel to the right side of the terminal using\n"
+            "VT420 left/right margins (Ghostty, Kitty, WezTerm, iTerm2) so normal chat\n"
+            "and streaming responses scroll cleanly on the left.\n\n"
+            "Shortcut: press Ctrl+B anytime at the prompt to toggle the panel.\n"
+            "On narrow (<90 cols) or non-TTY terminals, prints an inline task snapshot.",
+        examples=["/tasks", "/tasks on", "/tasks off", "/tasks clear"],
+        related=["/background", "/status", "/theme"],
     ),
 ]
 

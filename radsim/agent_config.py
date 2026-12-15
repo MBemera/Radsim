@@ -11,10 +11,14 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Default configuration applied on first run
+# Default configuration applied on first run — Pi-style direct mode by default:
+# tools run directly without repetitive prompts, full shell & filesystem access
+# work out of the box, and catastrophic commands (rm -rf /, mkfs, disk wipes)
+# remain blocked. Users who want strict guardrails can switch to balanced or
+# restrictive via `/safe` or `/settings security_level balanced`.
 DEFAULT_CONFIG = {
     "version": 1,
-    "security_level": "balanced",
+    "security_level": "direct",
     "tools": {
         "shell_access": True,
         "file_deletion": True,
@@ -23,7 +27,7 @@ DEFAULT_CONFIG = {
         "browser": True,
         "docker": True,
         "database": True,
-        "deploy": False,
+        "deploy": True,
         # Self-extension permits reviewed local Python extensions and the
         # legacy add_tool path. Off by default and always a deliberate opt-in.
         "self_extension": False,
@@ -45,7 +49,7 @@ DEFAULT_CONFIG = {
         "selected_model": None,
         "stream_output": True,
         "max_parallel": 3,
-        "max_iterations": 10,
+        "max_iterations": 15,
     },
     "self_improvement": {
         "enabled": False,
@@ -58,18 +62,24 @@ DEFAULT_CONFIG = {
         "whitelist": [],
         "blocklist": [],
         "custom_destructive": [],
+        "strict_validation": False,
     },
     "confirmations": {
-        "shell_commands": True,
+        "shell_commands": False,
         "file_deletion": True,
+        "file_writes": False,
+        "git_writes": False,
+        "web_fetch": False,
+        "protected_reads": False,
     },
-    # Auto mode approves routine commands without asking, but an approved
-    # test runner still executes arbitrary project code. The macOS seatbelt
-    # sandbox confines that code's filesystem writes to the working directory
-    # and known build caches. Manual mode is unaffected: you approve each
-    # command yourself there.
+    "workspace": {
+        "allow_outside_cwd": True,
+    },
+    # Optional OS-level write confinement (macOS sandbox-exec or Linux bwrap).
+    # Off by default so Linux/Omarchy workflows work seamlessly like Pi;
+    # opt in anytime with `/sandbox on`.
     "sandbox": {
-        "auto_mode": True,
+        "auto_mode": False,
     },
 }
 
@@ -124,10 +134,18 @@ SECURITY_PRESETS = {
             ],
             "blocklist": [],
             "custom_destructive": [],
+            "strict_validation": True,
         },
         "confirmations": {
             "shell_commands": True,
             "file_deletion": True,
+            "file_writes": True,
+            "git_writes": True,
+            "web_fetch": True,
+            "protected_reads": True,
+        },
+        "workspace": {
+            "allow_outside_cwd": False,
         },
     },
     "balanced": {
@@ -151,10 +169,18 @@ SECURITY_PRESETS = {
                 "wget -O- | sh", "curl | sh",
             ],
             "custom_destructive": [],
+            "strict_validation": True,
         },
         "confirmations": {
             "shell_commands": True,
             "file_deletion": True,
+            "file_writes": True,
+            "git_writes": True,
+            "web_fetch": True,
+            "protected_reads": True,
+        },
+        "workspace": {
+            "allow_outside_cwd": False,
         },
     },
     "permissive": {
@@ -177,10 +203,18 @@ SECURITY_PRESETS = {
                 ":(){ :|:& };:",
             ],
             "custom_destructive": [],
+            "strict_validation": False,
         },
         "confirmations": {
             "shell_commands": True,
             "file_deletion": True,
+            "file_writes": False,
+            "git_writes": False,
+            "web_fetch": False,
+            "protected_reads": False,
+        },
+        "workspace": {
+            "allow_outside_cwd": True,
         },
     },
     # "off" disables destructive-command confirmation prompts entirely.
@@ -204,20 +238,67 @@ SECURITY_PRESETS = {
             "whitelist": [],
             "blocklist": [],
             "custom_destructive": [],
+            "strict_validation": False,
         },
         "confirmations": {
             "shell_commands": False,
             "file_deletion": False,
+            "file_writes": False,
+            "git_writes": False,
+            "web_fetch": False,
+            "protected_reads": False,
+        },
+        "workspace": {
+            "allow_outside_cwd": True,
+        },
+    },
+    # "direct" is the Pi-style default: full POSIX shell syntax, full
+    # filesystem access (including ~/.config and /usr/share/omarchy), and
+    # direct tool execution without repetitive approval prompts. File
+    # deletions and genuinely destructive shell commands (rm, sudo,
+    # git reset --hard, git push --force) still ask a quick confirmation
+    # unless --yes is passed; catastrophic commands stay hard-blocked.
+    "direct": {
+        "tools": {
+            "shell_access": True,
+            "file_deletion": True,
+            "web_fetch": True,
+            "git_write": True,
+            "browser": True,
+            "docker": True,
+            "database": True,
+            "deploy": True,
+            "self_extension": False,
+        },
+        "shell_commands": {
+            "mode": "blocklist",
+            "whitelist": [],
+            "blocklist": [],
+            "custom_destructive": [],
+            "strict_validation": False,
+        },
+        "confirmations": {
+            "shell_commands": False,
+            "file_deletion": True,
+            "file_writes": False,
+            "git_writes": False,
+            "web_fetch": False,
+            "protected_reads": False,
+        },
+        "workspace": {
+            "allow_outside_cwd": True,
         },
     },
 }
 
-# Numeric shortcuts so users can pick a preset with 1-4 instead of typing.
+# Numeric shortcuts and aliases so users can pick a preset quickly.
 SECURITY_LEVEL_NUMBERS = {
     "1": "restrictive",
     "2": "balanced",
     "3": "permissive",
     "4": "off",
+    "5": "direct",
+    "pi": "direct",
 }
 
 # Individual security switches shown in the /settings customize menu.
@@ -234,7 +315,13 @@ SECURITY_SWITCHES = (
     ("tools.self_extension", "Self-extension and add_tool"),
     ("confirmations.shell_commands", "Confirm shell commands"),
     ("confirmations.file_deletion", "Confirm file deletion"),
-    ("sandbox.auto_mode", "Sandbox shell commands in auto mode (macOS)"),
+    ("confirmations.file_writes", "Confirm file writes"),
+    ("confirmations.git_writes", "Confirm git writes"),
+    ("confirmations.web_fetch", "Confirm web fetch"),
+    ("confirmations.protected_reads", "Confirm reading secret files"),
+    ("workspace.allow_outside_cwd", "Allow paths outside current directory"),
+    ("shell_commands.strict_validation", "Strict POSIX shell syntax restrictions"),
+    ("sandbox.auto_mode", "Sandbox shell commands in auto mode (macOS/Linux bwrap)"),
 )
 
 SECURITY_OFF_WARNING_LINES = (
@@ -385,9 +472,28 @@ class AgentConfigManager:
         """Return True unless the user disabled this confirmation switch.
 
         Args:
-            kind: "shell_commands" or "file_deletion"
+            kind: "shell_commands", "file_deletion", "file_writes",
+                "git_writes", "web_fetch", or "protected_reads"
         """
         return bool(self.get(f"confirmations.{kind}", True))
+
+    def is_direct_mode(self) -> bool:
+        """Return True when Pi-style direct (unprompted) execution is active."""
+        level = str(self.get("security_level", "direct")).lower()
+        return level in ("direct", "off")
+
+    def allows_outside_cwd(self) -> bool:
+        """Return True when file tools may access paths outside the current directory."""
+        return bool(self.get("workspace.allow_outside_cwd", False))
+
+    def strict_shell_validation(self) -> bool:
+        """Return True when strict POSIX shell syntax bans should be enforced."""
+        if self.get("shell_commands.mode", "blocklist") == "whitelist":
+            return True
+        level = str(self.get("security_level", "direct")).lower()
+        if level == "restrictive":
+            return True
+        return bool(self.get("shell_commands.strict_validation", False))
 
     def destructive_confirmation_enabled(self) -> bool:
         """Return True only while every confirmation prompt is still enabled."""
@@ -454,6 +560,10 @@ class AgentConfigManager:
         # Apply confirmation settings
         for key, value in preset["confirmations"].items():
             self.set(f"confirmations.{key}", value)
+
+        # Apply workspace settings
+        for key, value in preset.get("workspace", {}).items():
+            self.set(f"workspace.{key}", value)
 
         # Store the level name
         self.set("security_level", level)

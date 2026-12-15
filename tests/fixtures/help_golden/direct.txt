@@ -1,0 +1,22 @@
+
+  ╭─────────────────────────────────────────────╮
+  │  /direct                                    │
+  │  Direct Mode                                │
+  ╰─────────────────────────────────────────────╯
+
+  Summary:
+    Switch to Pi-style direct mode with no repetitive confirmation prompts.
+
+  Usage:
+    /direct
+
+  Details:
+    Enables full POSIX shell syntax, full filesystem access (including
+    ~/.config and shared skills), and direct tool execution.
+    Catastrophic commands (rm -rf /, mkfs, disk wipes) remain blocked.
+
+  Examples:
+    $ /direct
+
+  Related: /safe  /settings
+

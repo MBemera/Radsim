@@ -73,6 +73,7 @@ def test_unknown_word_falls_back_to_the_menu(registry):
 
 def test_state_label_reports_why_the_sandbox_is_idle(registry, agent, monkeypatch):
     monkeypatch.setattr(sandbox, "sandbox_available", lambda: True)
+    registry._cmd_sandbox(agent, ["on"])
 
     assert registry._sandbox_state_label(agent) == "idle (applies in auto mode)"
 

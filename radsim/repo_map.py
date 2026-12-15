@@ -183,17 +183,32 @@ def _extract_python_symbols(filepath):
         return symbols
 
     symbols = []
-    method_owners = {}
+    _collect_python_symbols(tree.body, symbols, class_name=None)
 
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ClassDef):
-            continue
-        for child in node.body:
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                method_owners[id(child)] = node.name
+    _cache_symbols(cache_key, symbols)
+    return symbols
 
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef):
+
+_TRY_TYPES = (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
+_MATCH_TYPE = getattr(ast, "Match", None)
+_FUNC_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+_BODY_ORELSE_TYPES = (ast.If, ast.For, ast.AsyncFor, ast.While)
+_WITH_TYPES = (ast.With, ast.AsyncWith)
+
+
+def _collect_python_symbols(statements, symbols, *, class_name=None):
+    """Collect class, method, and function symbols in a single statement-only pass.
+
+    Avoids ast.walk(tree) which traverses every expression node (Name, Constant,
+    Call, Load, etc.) — cutting AST traversal work by an order of magnitude
+    while preserving exact symbol types and nesting semantics.
+    """
+    for node in statements:
+        if isinstance(node, _FUNC_TYPES):
+            symbols.append(_function_symbol(node, class_name))
+            # Functions nested inside a method or function are plain functions, not methods.
+            _collect_python_symbols(node.body, symbols, class_name=None)
+        elif isinstance(node, ast.ClassDef):
             bases = ", ".join(_get_base_name(b) for b in node.bases)
             base_str = f"({bases})" if bases else ""
             symbols.append({
@@ -202,13 +217,24 @@ def _extract_python_symbols(filepath):
                 "signature": f"class {node.name}{base_str}",
                 "line": node.lineno,
             })
-
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            class_name = method_owners.get(id(node))
-            symbols.append(_function_symbol(node, class_name))
-
-    _cache_symbols(cache_key, symbols)
-    return symbols
+            _collect_python_symbols(node.body, symbols, class_name=node.name)
+        elif isinstance(node, _BODY_ORELSE_TYPES):
+            _collect_python_symbols(node.body, symbols, class_name=None)
+            if node.orelse:
+                _collect_python_symbols(node.orelse, symbols, class_name=None)
+        elif isinstance(node, _WITH_TYPES):
+            _collect_python_symbols(node.body, symbols, class_name=None)
+        elif isinstance(node, _TRY_TYPES):
+            _collect_python_symbols(node.body, symbols, class_name=None)
+            for handler in node.handlers:
+                _collect_python_symbols(handler.body, symbols, class_name=None)
+            if node.orelse:
+                _collect_python_symbols(node.orelse, symbols, class_name=None)
+            if node.finalbody:
+                _collect_python_symbols(node.finalbody, symbols, class_name=None)
+        elif _MATCH_TYPE is not None and isinstance(node, _MATCH_TYPE):
+            for case in node.cases:
+                _collect_python_symbols(case.body, symbols, class_name=None)
 
 
 def _function_symbol(node, class_name=None):
