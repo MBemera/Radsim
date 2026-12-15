@@ -221,10 +221,24 @@ class ChatGPTClient(BaseAPIClient):
             self.usage_limits = read_usage_limits(events) or self.usage_limits
             completed = None
             output_items = {}
+            calls = {}  # output item id -> (call id, tool name)
             for event in events:
                 event_type = getattr(event, "type", "")
                 if event_type == "response.output_text.delta":
                     yield {"type": "text_delta", "text": getattr(event, "delta", "")}
+                elif event_type == "response.output_item.added":
+                    item = getattr(event, "item", None)
+                    if item is not None and _read(item, "type") == "function_call":
+                        calls[_read(item, "id")] = (_read(item, "call_id"), _read(item, "name"))
+                elif event_type == "response.function_call_arguments.delta":
+                    call_id, name = calls.get(getattr(event, "item_id", None), (None, None))
+                    # Live mode acts on tool input while it streams.
+                    yield {
+                        "type": "tool_input_delta",
+                        "id": call_id,
+                        "name": name,
+                        "partial_json": getattr(event, "delta", ""),
+                    }
                 elif event_type == "response.output_item.done":
                     _remember_output_item(output_items, event)
                 elif event_type in ("response.failed", "error"):

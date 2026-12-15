@@ -52,8 +52,12 @@ class Frame:
             return False
         return self.row_sums() == other.row_sums()
 
-    def changed_box(self, other):
-        """Smallest (left, top, right, bottom) box that differs, or None."""
+    def changed_box(self, other, ignore=()):
+        """Smallest (left, top, right, bottom) box that differs, or None.
+
+        ignore: boxes to leave out, such as where the mouse pointer is
+        drawn (some Wayland compositors paint it into the capture).
+        """
         if other is None or other.width != self.width or other.height != self.height:
             return (0, 0, self.width, self.height)
         mine = self.row_sums()
@@ -61,6 +65,8 @@ class Frame:
         rows = [y for y in range(self.height) if mine[y] != theirs[y]]
         if not rows:
             return None
+        if ignore:
+            return self._changed_box_ignoring(other, rows, ignore)
         chunk = max(1, -(-self.width // COLUMN_CHUNKS))
         left, right = self.width, 0
         for y in rows:
@@ -77,6 +83,43 @@ class Frame:
                     right = max(right, end)
                     break
         return (left, rows[0], right, rows[-1] + 1)
+
+    def _changed_box_ignoring(self, other, rows, ignore, chunk=16):
+        left, right, top, bottom = self.width, 0, None, None
+        width = self.width
+        for y in rows:
+            skips = sorted((max(0, l), min(width, r)) for l, t, r, b in ignore if t <= y < b and l < r)
+            a = self.raw[y * self.stride : y * self.stride + width * 4]
+            b = other.raw[y * other.stride : y * other.stride + width * 4]
+            # The parts of the row outside the pointer boxes.
+            segments, cursor = [], 0
+            for l, r in skips:
+                if l > cursor:
+                    segments.append((cursor, l))
+                cursor = max(cursor, r)
+            if cursor < width:
+                segments.append((cursor, width))
+            found = False
+            for seg_start, seg_end in segments:
+                if a[seg_start * 4 : seg_end * 4] == b[seg_start * 4 : seg_end * 4]:
+                    continue
+                found = True
+                for start in range(seg_start, seg_end, chunk):
+                    end = min(seg_end, start + chunk)
+                    if a[start * 4 : end * 4] != b[start * 4 : end * 4]:
+                        left = min(left, start)
+                        break
+                for start in range(seg_end - 1 - (seg_end - 1 - seg_start) % chunk, seg_start - 1, -chunk):
+                    end = min(seg_end, start + chunk)
+                    if a[start * 4 : end * 4] != b[start * 4 : end * 4]:
+                        right = max(right, end)
+                        break
+            if found:
+                top = y if top is None else top
+                bottom = y + 1
+        if top is None:
+            return None
+        return (left, top, right, bottom)
 
     def pixel(self, x, y):
         """(r, g, b) at a screen point."""

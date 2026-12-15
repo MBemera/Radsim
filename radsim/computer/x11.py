@@ -485,6 +485,12 @@ class X11Backend:
                 self._x.XFree(image.data)
                 self._x.XFree(image_p)
 
+    def open_watcher(self):
+        """A second X connection for the live view (polls fast with MIT-SHM)."""
+        return X11Backend(self.display_name)
+
+    watch_by_damage = False
+
     def close(self):
         if self._dpy:
             self.release_bindings()

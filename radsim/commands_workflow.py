@@ -1415,3 +1415,88 @@ class WorkflowCommandHandlersMixin:
                 connection = manager._connections.get(name)
                 error = connection.error if connection else "Unknown error"
                 print_error(f"Connection failed: {error}")
+
+    def _cmd_live(self, agent, args=None):
+        """Live computer use: act on the screen while you speak or type."""
+        import os
+        import time as time_module
+
+        from .live.agent import LiveAgent
+        from .live.intent import CommandVoiceSource, IntentStream
+        from .safety import ask_confirmation
+        from .tools import computer as computer_tool
+
+        words = list(args or [])
+        voice = bool(words) and words[0].lower() == "voice"
+        request = " ".join(words[1:] if voice else words).strip()
+        voice_cmd = os.environ.get("RADSIM_LIVE_VOICE_CMD", "").strip()
+        if voice and not voice_cmd:
+            print_error(
+                "Set RADSIM_LIVE_VOICE_CMD to a speech-to-text program that prints "
+                "'partial: ...' and 'final: ...' lines (for example a whisper.cpp stream script)."
+            )
+            return
+        if not voice and not request:
+            try:
+                request = input("  What should RadSim do on screen? ").strip()
+            except (EOFError, KeyboardInterrupt):
+                return
+            if not request:
+                return
+
+        lease_seconds = getattr(agent, "COMPUTER_LEASE_SECONDS", 30 * 60)
+        if time_module.time() >= getattr(agent, "_computer_lease_until", 0.0):
+            answer = ask_confirmation(
+                "Allow RadSim to see and control your screen for the next 30 minutes? "
+                "To stop it, move the mouse, hold Escape, or touch ~/.radsim/computer.stop",
+                offer_all=False,
+            )
+            if answer != "yes":
+                print_info("Live mode not started.")
+                return
+            agent._computer_lease_until = time_module.time() + lease_seconds
+
+        try:
+            session = computer_tool.get_session()
+        except Exception as error:  # NoBackend and friends carry the fix in their text
+            print_error(f"Computer use is not available: {error}")
+            return
+        try:
+            session.start_live_view()
+        except Exception as error:
+            print_info(f"Live view is off ({error}); using normal captures.")
+
+        intent = IntentStream()
+        source = None
+        if voice:
+            source = CommandVoiceSource(voice_cmd, intent)
+            print_info("Listening. Speak your request; RadSim starts as soon as it has enough.")
+        else:
+            intent.push(request, final=True)
+
+        def approve(reasons, actions):
+            steps = "; ".join(str(action.get("action", "?")) for action in actions[:8])
+            return ask_confirmation(f"RadSim paused before: {steps}\n  Why: {'; '.join(reasons)}\n  Go ahead?") == "yes"
+
+        def on_event(kind, data):
+            if kind == "action":
+                print(f"  > {data['action'].get('action')} {data['state'] if data['state'] != 'running' else ''}".rstrip())
+            elif kind == "waiting":
+                print_info(data)
+            elif kind == "turn":
+                print(f"  ({data.get('model_ms')} ms model, first action at {data.get('first_action_ms')} ms)")
+
+        live = LiveAgent(agent.client, session, intent, approve=approve, on_event=on_event)
+        try:
+            result = live.run(wait_s=120)
+        except KeyboardInterrupt:
+            print_info("Live mode stopped.")
+            return
+        finally:
+            if source is not None:
+                source.stop()
+            session.stop_live_view()
+        if result.get("success"):
+            print_success(result.get("text") or "Done.")
+        else:
+            print_error(result.get("error") or result.get("text") or "Live mode stopped.")

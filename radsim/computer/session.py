@@ -16,6 +16,7 @@ machine.
 import base64
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import guard as guard_module
 from .actions import ActionError, Scaler, parse_actions
@@ -66,7 +67,46 @@ class ComputerSession:
         self.still_boost_ms = 0  # learned extra quiet time for slow-painting apps
         self.late_changes = 0
         self.settled_frame = None  # frame our last settle ended on
+        self.view = None  # LiveView, when live watching is on
+        # Recent pointer spots: some Wayland compositors draw the pointer
+        # into captures, and a moving pointer is not a change on screen.
+        self.pointer_spots = []
+        self._encoder = None  # thread pool for encoding ahead (live mode)
+        self._encodes = {}  # id(frame) -> (frame, max_side, format, future)
         self._lock = threading.Lock()
+
+    def _ignore(self):
+        if not getattr(self.backend, "capture_has_cursor", False):
+            return ()
+        return [(x - 16, y - 16, x + 64, y + 64) for x, y in self.pointer_spots]
+
+    def _note_pointer(self, x, y):
+        self.kill_switch.note_pointer(x, y)
+        spot = (int(x), int(y))
+        if spot not in self.pointer_spots:
+            self.pointer_spots = (self.pointer_spots + [spot])[-4:]
+
+    def _box(self, frame, other):
+        return None if frame.same_as(other) else frame.changed_box(other, self._ignore())
+
+    # -- live watching ---------------------------------------------------------
+
+    def start_live_view(self):
+        """Watch the screen continuously (see live_view.py). Returns True if on."""
+        if self.view is not None:
+            return True
+        opener = getattr(self.backend, "open_watcher", None)
+        if opener is None:
+            return False
+        from .live_view import LiveView
+
+        self.view = LiveView(opener(), by_damage=getattr(self.backend, "watch_by_damage", False), ignore=self._ignore)
+        return True
+
+    def stop_live_view(self):
+        if self.view is not None:
+            self.view.close()
+            self.view = None
 
     # -- looking ---------------------------------------------------------------
 
@@ -79,12 +119,17 @@ class ComputerSession:
         return Scaler(self.backend.width, self.backend.height, round(self.backend.width * ratio), round(self.backend.height * ratio))
 
     def capture(self):
-        frame = self.backend.capture()
+        if self.view is not None and not self.view.by_damage:
+            frame = self.view.fresh()
+        else:
+            frame = self.backend.capture()  # on Wayland a real copy is the truth
         self.last_frame = frame
         return frame
 
-    def settle(self, mode, expect_change, change_ms=None, before=None, still_ms=None):
+    def settle(self, mode, expect_change, change_ms=None, before=None, still_ms=None, encode_ahead=False):
         """Wait until the screen stops changing. Returns (frame, changed, waited_ms)."""
+        if self.view is not None:
+            return self._settle_live(mode, expect_change, change_ms, before, still_ms, encode_ahead)
         settings = MODES[mode]
         poll = settings["poll_ms"] / 1000
         start = time.perf_counter()
@@ -106,12 +151,75 @@ class ComputerSession:
         while time.perf_counter() < deadline:
             time.sleep(poll)
             newer = self.capture()
-            if not newer.same_as(frame) and not _tiny_change(newer.changed_box(frame)):
+            if not _tiny_change(self._box(newer, frame)):
                 quiet_since = time.perf_counter()
             frame = newer
             if (time.perf_counter() - quiet_since) * 1000 >= (still_ms or settings["still_ms"]) + self.still_boost_ms:
                 break
         return frame, True, (time.perf_counter() - start) * 1000
+
+    def _encode_ahead(self, frame, mode):
+        """Start encoding a frame that will probably be the final one.
+
+        While we wait to be sure the screen is still, the picture is
+        already being made. If the screen changes again we throw it away.
+        """
+        if self._encoder is None:
+            self._encoder = ThreadPoolExecutor(max_workers=2, thread_name_prefix="radsim-encode")
+        settings = MODES[mode]
+        key = id(frame)
+        if key not in self._encodes:
+            future = self._encoder.submit(frame.encode, max_side=settings["max_side"], image_format=settings["format"])
+            self._encodes = {key: (frame, settings["max_side"], settings["format"], future)}
+
+    def _encode(self, frame, max_side, image_format):
+        job = self._encodes.get(id(frame))
+        if job is not None and job[0] is frame and job[1] == max_side and job[2] == image_format:
+            return job[3].result()
+        return frame.encode(max_side=max_side, image_format=image_format)
+
+    def _settle_live(self, mode, expect_change, change_ms, before, still_ms, encode_ahead=False):
+        """Same rules as settle(), but the live view does the watching:
+        no screenshots are taken in a loop, we just wait on its news."""
+        settings = MODES[mode]
+        view = self.view
+        start = time.perf_counter()
+        deadline = start + settings["max_ms"] / 1000
+        previous = before if before is not None else self.last_frame
+        wait = ((settings["change_ms"] if change_ms is None else change_ms) / 1000) if expect_change else 0
+        frame, changed = view.wait_change(previous, wait)
+        if changed:
+            still = ((still_ms or settings["still_ms"]) + self.still_boost_ms) / 1000
+            while True:
+                candidate = view.latest()
+                if encode_ahead:
+                    self._encode_ahead(candidate, mode)
+                frame = view.wait_still(still, deadline)
+                if frame is candidate or time.perf_counter() >= deadline:
+                    break
+        else:
+            frame = view.fresh(after=start)
+            changed = not frame.same_as(previous)
+        if encode_ahead:
+            self._encode_ahead(frame, mode)
+        if view.by_damage:
+            # Damage can arrive between two copies and be missed, so the
+            # view is a signal, not the truth: confirm with one real copy
+            # (one refresh, ~16 ms). If it differs, keep waiting.
+            for _ in range(3):
+                truth = self.backend.capture()
+                box = self._box(truth, frame)
+                if box is None:
+                    break
+                if not truth.same_as(previous):
+                    changed = True
+                frame = truth
+                if _tiny_change(box) or time.perf_counter() >= deadline:
+                    break
+                still = ((still_ms or settings["still_ms"]) + self.still_boost_ms) / 1000
+                view.wait_still(still, deadline)
+        self.last_frame = frame
+        return frame, changed, (time.perf_counter() - start) * 1000
 
     def screenshot_payload(self, frame, mode, zoom=None):
         settings = MODES[mode]
@@ -126,7 +234,7 @@ class ComputerSession:
             data, media_type, width, height = part.encode(max_side=settings["max_side"], image_format=settings["format"])
             info = {"zoom": list(zoom), "zoom_size": [width, height]}
         else:
-            data, media_type, width, height = frame.encode(max_side=settings["max_side"], image_format=settings["format"])
+            data, media_type, width, height = self._encode(frame, settings["max_side"], settings["format"])
             self.scaler = Scaler(self.backend.width, self.backend.height, width, height)
             self.seen_frame = frame
             info = {}
@@ -148,11 +256,11 @@ class ComputerSession:
             button, count = CLICK_KINDS[kind]
             x, y = self._point(action)
             backend.click(x, y, button=button, count=count)
-            self.kill_switch.note_pointer(x, y)
+            self._note_pointer(x, y)
         elif kind == "move":
             x, y = self._point(action)
             backend.move(x, y)
-            self.kill_switch.note_pointer(x, y)
+            self._note_pointer(x, y)
         elif kind == "drag":
             x, y = self._point(action)
             tx, ty = self.scaler.to_screen(action.to_x, action.to_y)
@@ -163,12 +271,12 @@ class ComputerSession:
                 backend.move(x + (tx - x) * step // steps, y + (ty - y) * step // steps)
                 time.sleep(0.002)
             backend.button(1, False)
-            self.kill_switch.note_pointer(tx, ty)
+            self._note_pointer(tx, ty)
         elif kind in ("mouse_down", "mouse_up"):
             if action.x is not None:
                 x, y = self._point(action)
                 backend.move(x, y)
-                self.kill_switch.note_pointer(x, y)
+                self._note_pointer(x, y)
             backend.button(action.button, kind == "mouse_down")
         elif kind == "scroll":
             if action.x is not None:
@@ -176,7 +284,7 @@ class ComputerSession:
             else:
                 x, y = backend.pointer()
             backend.scroll(x, y, dx=action.dx, dy=action.dy)
-            self.kill_switch.note_pointer(x, y)
+            self._note_pointer(x, y)
         elif kind == "type":
             backend.type_text(action.text)
         elif kind == "key":
@@ -184,6 +292,12 @@ class ComputerSession:
         elif kind == "wait":
             time.sleep(action.ms / 1000)
         # screenshot and cursor_position act in run()
+
+    def open_stream(self, mode="default", approved=False, partial_intent=False, confirm_reason=""):
+        """Run actions one by one as the model writes them (see streaming.py)."""
+        from .streaming import ActionStream
+
+        return ActionStream(self, mode, approved, partial_intent, confirm_reason)
 
     def run(self, tool_input, approved=False):
         """Run one tool call. approved=True only after the person said yes."""
@@ -250,6 +364,10 @@ class ComputerSession:
             self.budget.take(len(actions))
             if self.last_frame is None:
                 self.capture()
+            prepare = getattr(self.backend, "prepare_text", None)
+            text = "".join(a.text for a in actions if a.type == "type")
+            if prepare is not None and text:
+                prepare(text)
             for index, action in enumerate(actions):
                 self.kill_switch.check()
                 before = self.last_frame
@@ -281,12 +399,16 @@ class ComputerSession:
             guard_module.audit(dict(record, outcome="stopped", done=len(steps)), self.audit_path)
             return {"success": False, "stopped": True, "error": f"STOPPED: {stop}. Do not continue; ask the user.", "steps": steps}
 
+        return self._finish_batch(actions, steps, mode, settle_policy, want_shot, zoom, record, t0, timings)
+
+    def _finish_batch(self, actions, steps, mode, settle_policy, want_shot, zoom, record, t0, timings):
+        """Settle once, look once, and build the result (shared with streaming)."""
         self.backend.sync() if hasattr(self.backend, "sync") else None
         acted = any(a.type not in ("screenshot", "cursor_position", "wait") for a in actions)
         expect = acted and settle_policy != "none" and any(a.type in VISIBLE_EFFECT for a in actions)
         capture_start = time.perf_counter()
         if acted and settle_policy != "none":
-            frame, changed, waited = self.settle(mode, expect_change=expect)
+            frame, changed, waited = self.settle(mode, expect_change=expect, encode_ahead=want_shot != "never" and zoom is None)
             timings["settle_ms"] = round(waited, 1)
             if self.still_boost_ms:
                 timings["learned_extra_wait_ms"] = round(self.still_boost_ms, 1)
@@ -300,7 +422,7 @@ class ComputerSession:
         new_for_model = not frame.same_as(self.seen_frame)
         if want_shot == "always" or zoom is not None or (want_shot == "auto" and new_for_model) or any(a.type == "screenshot" for a in actions):
             if self.seen_frame is not None and zoom is None:
-                box = frame.changed_box(self.seen_frame)
+                box = self._box(frame, self.seen_frame)
                 if box is not None:
                     fx = self.scaler.image_width / frame.width
                     fy = self.scaler.image_height / frame.height
@@ -338,7 +460,7 @@ class ComputerSession:
         # Learn: did the screen change after our last settle said it was
         # done? Then this app paints later than we waited.
         if self.settled_frame is not None:
-            late = None if frame.same_as(self.settled_frame) else frame.changed_box(self.settled_frame)
+            late = self._box(frame, self.settled_frame)
             if late is not None and not _tiny_change(late):
                 self.late_changes += 1
                 # Learn fast: one miss is enough to cover a second paint
@@ -350,7 +472,7 @@ class ComputerSession:
             self.settled_frame = None
         if frame.same_as(self.seen_frame):
             return None
-        box = frame.changed_box(self.seen_frame)
+        box = self._box(frame, self.seen_frame)
         if _tiny_change(box) or not points:
             return None
         fx = frame.width / self.scaler.image_width
@@ -379,6 +501,9 @@ class ComputerSession:
         }
 
     def close(self):
+        self.stop_live_view()
+        if self._encoder is not None:
+            self._encoder.shutdown(wait=False)
         close = getattr(self.backend, "close", None)
         if close:
             close()

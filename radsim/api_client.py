@@ -303,6 +303,8 @@ class BaseAPIClient(ABC):
 
         Yields:
             {"type": "text_delta", "text": str}
+            {"type": "tool_input_delta", "id": str, "name": str, "partial_json": str}
+                (streaming clients only; callers that do not know it ignore it)
             {"type": "final_response", "response": dict}
         """
         # Default implementation falls back to non-streaming
@@ -473,6 +475,13 @@ class ClaudeClient(BaseAPIClient):
                     elif event.delta.type == "input_json_delta":
                         if current_tool_use:
                             current_tool_use["input"] += event.delta.partial_json
+                            # Live mode acts on tool input while it streams.
+                            yield {
+                                "type": "tool_input_delta",
+                                "id": current_tool_use["id"],
+                                "name": current_tool_use["name"],
+                                "partial_json": event.delta.partial_json,
+                            }
 
                 elif event.type == "content_block_stop":
                     if current_tool_use:
@@ -712,6 +721,13 @@ class OpenAIClient(BaseAPIClient):
                         tool_calls_map[idx]["id"] = tool_call_chunk.id
                     if tool_call_chunk.function.arguments:
                         tool_calls_map[idx]["arguments"] += tool_call_chunk.function.arguments
+                        # Live mode acts on tool input while it streams.
+                        yield {
+                            "type": "tool_input_delta",
+                            "id": tool_calls_map[idx]["id"],
+                            "name": tool_calls_map[idx]["name"],
+                            "partial_json": tool_call_chunk.function.arguments,
+                        }
 
         content = []
         if final_text:

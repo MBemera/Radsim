@@ -1,0 +1,188 @@
+{
+ "simulated_model": {
+  "ttft_ms": 450,
+  "tokens_per_s": 90,
+  "wpm": 150
+ },
+ "backend": "x11",
+ "live_view": false,
+ "clicks": 5,
+ "runs": {
+  "classic": [
+   {
+    "ok": true,
+    "clicks_done_ms": 1604.5,
+    "enter_ms": 1606.6,
+    "first_action_ms": null,
+    "model_ms": 1425.2,
+    "turn_ms": 1623.7,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1591.2,
+    "enter_ms": 1592.0,
+    "first_action_ms": null,
+    "model_ms": 1428.1,
+    "turn_ms": 1629.1,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1565.4,
+    "enter_ms": 1571.8,
+    "first_action_ms": null,
+    "model_ms": 1428.0,
+    "turn_ms": 1621.8,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1594.0,
+    "enter_ms": 1594.9,
+    "first_action_ms": null,
+    "model_ms": 1424.9,
+    "turn_ms": 1637.2,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1584.7,
+    "enter_ms": 1586.1,
+    "first_action_ms": null,
+    "model_ms": 1424.8,
+    "turn_ms": 1639.4,
+    "result": true,
+    "approvals": 0
+   }
+  ],
+  "streamed": [
+   {
+    "ok": true,
+    "clicks_done_ms": 1232.0,
+    "enter_ms": 1454.0,
+    "first_action_ms": 683.5,
+    "model_ms": 1425.0,
+    "turn_ms": 1482.3,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1233.6,
+    "enter_ms": 1459.5,
+    "first_action_ms": 680.7,
+    "model_ms": 1428.2,
+    "turn_ms": 1485.6,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1235.2,
+    "enter_ms": 1454.0,
+    "first_action_ms": 682.6,
+    "model_ms": 1428.1,
+    "turn_ms": 1492.6,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1229.4,
+    "enter_ms": 1451.6,
+    "first_action_ms": 684.9,
+    "model_ms": 1424.9,
+    "turn_ms": 1482.7,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": 1229.1,
+    "enter_ms": 1449.4,
+    "first_action_ms": 680.9,
+    "model_ms": 1424.9,
+    "turn_ms": 1479.5,
+    "result": true,
+    "approvals": 0
+   }
+  ],
+  "spoken": [
+   {
+    "ok": true,
+    "clicks_done_ms": -3219.8,
+    "enter_ms": 8.0,
+    "first_action_ms": 686.0,
+    "model_ms": 1425.0,
+    "turn_ms": 4637.8,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": -3225.6,
+    "enter_ms": 7.9,
+    "first_action_ms": 677.1,
+    "model_ms": 1428.1,
+    "turn_ms": 4643.3,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": -3216.6,
+    "enter_ms": 7.7,
+    "first_action_ms": 681.5,
+    "model_ms": 1428.1,
+    "turn_ms": 4631.1,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": -3222.0,
+    "enter_ms": 9.1,
+    "first_action_ms": 676.8,
+    "model_ms": 1424.9,
+    "turn_ms": 4638.0,
+    "result": true,
+    "approvals": 0
+   },
+   {
+    "ok": true,
+    "clicks_done_ms": -3223.6,
+    "enter_ms": 7.8,
+    "first_action_ms": 680.3,
+    "model_ms": 1425.0,
+    "turn_ms": 4637.5,
+    "result": true,
+    "approvals": 0
+   }
+  ]
+ },
+ "summary": {
+  "classic": {
+   "pass": "5/5",
+   "clicks_done_ms": 1591.2,
+   "enter_ms": 1592.0,
+   "first_action_ms": 0
+  },
+  "streamed": {
+   "pass": "5/5",
+   "clicks_done_ms": 1232.0,
+   "enter_ms": 1454.0,
+   "first_action_ms": 682.6
+  },
+  "spoken": {
+   "pass": "5/5",
+   "clicks_done_ms": -3222.0,
+   "enter_ms": 7.9,
+   "first_action_ms": 680.3
+  }
+ }
+}

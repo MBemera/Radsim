@@ -269,6 +269,8 @@ class AgentApiMixin:
                 for chunk in stream:
                     if self._interrupted.is_set():
                         break
+                    if chunk["type"] == "tool_input_delta":
+                        continue  # only live mode acts on tool input as it streams
 
                     if first_chunk:
                         now = time.perf_counter()

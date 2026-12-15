@@ -759,6 +759,19 @@ DEFAULT_COMMAND_SPECS = [
         related=["/background", "/settings"],
         tips=["Sub-agents never get delegate_task, so they cannot spawn more sub-agents."],
     ),
+    _command(["/live"], "_cmd_live", "Live computer use: act while you speak or type", "modes",
+        accepts_args=True, telegram_safe=False,
+        title="Live Computer Use",
+        summary="Control the screen live: RadSim starts before you finish and acts while the model writes.",
+        usage=["/live <request>", "/live voice", "/live"],
+        details="Watches the screen continuously and runs each action the moment the model\n"
+            "finishes writing it. With 'voice', RadSim reads a speech-to-text program\n"
+            "(RADSIM_LIVE_VOICE_CMD) and starts on the first clause; anything that sends\n"
+            "or submits waits until you finish speaking, and risky steps ask you first.\n"
+            "Stop it at any time: move the mouse, hold Escape, or touch ~/.radsim/computer.stop.",
+        examples=["/live open the downloads folder and sort by date", "/live voice"],
+        related=["/help"],
+    ),
     _command(["/background", "/bg"], "_cmd_background", "View/manage background sub-agent jobs", "background",
         accepts_args=True, telegram_safe=True,
         title="Background Jobs",

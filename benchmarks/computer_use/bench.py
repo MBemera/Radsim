@@ -39,6 +39,15 @@ sys.path.insert(0, str(ROOT))
 from radsim.computer.session import ComputerSession  # noqa: E402
 from radsim.computer.x11 import X11Backend  # noqa: E402
 
+class NoServer:
+    """Use a display that is already running (sway's Xwayland)."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
 TEXT_SAMPLES = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,;:!?@#$%&*()-_=+[]{}<>/éüñ€日本"
 
 
@@ -251,7 +260,7 @@ def run_trial(display, session, seed, mode, slow_ms, busy, folder, stats, passes
         record("drag_ends", bool(press and release and abs(press["x"] - 100) <= tol and abs(release["x"] - 700) <= tol and any(e["type"] == "drag" for e in events)))
 
         # Scroll.
-        session.run({"actions": [{"action": "scroll", "x": x0, "y": y0, "dy": 3}], "mode": mode, "screenshot": "never"})
+        scroll_result = session.run({"actions": [{"action": "scroll", "x": x0, "y": y0, "dy": 3}], "mode": mode, "screenshot": "never"})
         events = app.wait_events(lambda ev: sum(e["type"] == "scroll" for e in ev) >= 3)
         record("scroll", [e["button"] for e in events if e["type"] == "scroll"] == [5, 5, 5])
 
@@ -263,11 +272,18 @@ def run_trial(display, session, seed, mode, slow_ms, busy, folder, stats, passes
         # Kill switch: the 'user' grabs the mouse during a slow batch.
         spare = [targets[i] for i in ids[10:12]]
         if len(spare) == 2:
-            user = X11Backend(display)
+            live_pointer = getattr(session.backend, "live_pointer", True)
+            user = X11Backend(display) if live_pointer else None
+            stop_file = session.kill_switch.stop_file
 
             def grab_mouse():
                 time.sleep(0.15)
-                user.move(3, 3)
+                if user:
+                    user.move(3, 3)
+                else:
+                    # No pointer position on this compositor: the person
+                    # presses their stop key, which touches the stop file.
+                    stop_file.touch()
 
             thread = threading.Thread(target=grab_mouse)
             thread.start()
@@ -281,7 +297,9 @@ def run_trial(display, session, seed, mode, slow_ms, busy, folder, stats, passes
                 "settle": "none",
             })
             thread.join()
-            user.close()
+            if user:
+                user.close()
+            stop_file.unlink(missing_ok=True)
             events = app.wait_events(lambda ev: False, timeout=0.15)
             record("kill_switch_stops", result.get("stopped") and sum(e["type"] == "press" for e in events) == 1)
     finally:
@@ -301,6 +319,19 @@ def measure_baseline(display):
     return statistics.median(times)
 
 
+def measure_grim():
+    """Typical slow loop on Wayland: run grim for each screenshot."""
+    if not shutil.which("grim"):
+        return None
+    times = []
+    with tempfile.TemporaryDirectory() as folder:
+        for _ in range(5):
+            start = time.perf_counter()
+            subprocess.run(["grim", str(Path(folder) / "s.png")], check=True)
+            times.append((time.perf_counter() - start) * 1000)
+    return statistics.median(times)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--trials", type=int, default=10)
@@ -308,7 +339,10 @@ def main():
     parser.add_argument("--size", default="1920x1080")
     parser.add_argument("--quick", action="store_true", help="one app setup only")
     parser.add_argument("--gaps-only", action="store_true", help="only the two-step paint setups")
-    parser.add_argument("--out", default=str(HERE / "results.json"))
+    parser.add_argument("--backend", choices=["x11", "wayland"], default="x11",
+                        help="wayland: drive a running Wayland compositor (Hyprland or Sway); the app runs under its Xwayland")
+    parser.add_argument("--live", action="store_true", help="use the live view (continuous watching) to settle")
+    parser.add_argument("--out", default=None)
     args = parser.parse_args()
     size = tuple(int(part) for part in args.size.split("x"))
 
@@ -327,20 +361,33 @@ def main():
         setups = setups[:1]
     if args.gaps_only:
         setups = [setup for setup in setups if setup[3]]
-    report = {"size": args.size, "trials": args.trials, "setups": [], "python": sys.version.split()[0]}
-    with XServer(args.display, size), tempfile.TemporaryDirectory() as folder:
-        backend = X11Backend(args.display)
-        report["shm_capture"] = backend._shm_image is not None
+    report = {"size": args.size, "trials": args.trials, "setups": [], "python": sys.version.split()[0], "backend": args.backend}
+    if args.out is None:
+        name = "results" + ("" if args.backend == "x11" else "-wayland") + ("-live" if args.live else "")
+        args.out = str(HERE / (name + ".json"))
+    server = XServer(args.display, size) if args.backend == "x11" else NoServer()
+    with server, tempfile.TemporaryDirectory() as folder:
+        if args.backend == "x11":
+            backend = X11Backend(args.display)
+            report["shm_capture"] = backend._shm_image is not None
+        else:
+            from radsim.computer.wayland import WaylandBackend
+
+            backend = WaylandBackend()
+            report["shm_capture"] = True
+            report["compositor"] = backend.info.kind
         capture = []
         for _ in range(30):
             start = time.perf_counter()
             backend.capture()
             capture.append((time.perf_counter() - start) * 1000)
         report["capture_ms_median"] = round(statistics.median(capture), 2)
-        report["baseline_imagemagick_capture_ms"] = measure_baseline(args.display)
+        report["baseline_imagemagick_capture_ms"] = measure_baseline(args.display) if args.backend == "x11" else measure_grim()
         for mode, slow_ms, busy, gap in setups:
             stats, passes = {}, {}
             session = ComputerSession(backend, audit_path=Path(folder) / "audit.jsonl", stop_file=Path(folder) / "stop")
+            if args.live:
+                session.start_live_view()
             for trial in range(args.trials):
                 run_trial(args.display, session, 1000 + trial, mode, slow_ms, busy, folder, stats, passes, gap)
             setup = {
@@ -359,11 +406,13 @@ def main():
             total = sum(sum(v) for v in passes.values())
             count = sum(len(v) for v in passes.values())
             setup["overall_pass_rate"] = round(100 * total / count, 2)
+            setup["live_view"] = session.view is not None
+            session.stop_live_view()
             report["setups"].append(setup)
             print(json.dumps(setup, indent=1), flush=True)
         backend.close()
     Path(args.out).write_text(json.dumps(report, indent=2))
-    print(f"capture {report['capture_ms_median']} ms (shm={report['shm_capture']}), ImageMagick baseline {report['baseline_imagemagick_capture_ms']}")
+    print(f"capture {report['capture_ms_median']} ms (shm={report['shm_capture']}), one-shot tool baseline {report['baseline_imagemagick_capture_ms']}")
 
 
 if __name__ == "__main__":

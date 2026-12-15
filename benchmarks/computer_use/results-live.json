@@ -1,0 +1,56 @@
+{
+  "size": "1920x1080",
+  "trials": 5,
+  "setups": [
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 40.3,
+          "p95": 66.6,
+          "n": 5
+        },
+        "act_look": {
+          "median": 103.1,
+          "p95": 165.4,
+          "n": 25
+        },
+        "batch5": {
+          "median": 240.6,
+          "p95": 510.6,
+          "n": 5
+        },
+        "type": {
+          "median": 136.1,
+          "p95": 201.3,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 1,
+      "learned_extra_wait_ms": 48.5,
+      "overall_pass_rate": 100.0,
+      "live_view": true
+    }
+  ],
+  "python": "3.13.18",
+  "backend": "x11",
+  "shm_capture": true,
+  "capture_ms_median": 1.6,
+  "baseline_imagemagick_capture_ms": 104.10508199993274
+}

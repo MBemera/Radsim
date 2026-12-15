@@ -1,0 +1,27 @@
+
+  ╭─────────────────────────────────────────────╮
+  │  /live                                      │
+  │  Live Computer Use                          │
+  ╰─────────────────────────────────────────────╯
+
+  Summary:
+    Control the screen live: RadSim starts before you finish and acts while the model writes.
+
+  Usage:
+    /live <request>
+    /live voice
+    /live
+
+  Details:
+    Watches the screen continuously and runs each action the moment the model
+    finishes writing it. With 'voice', RadSim reads a speech-to-text program
+    (RADSIM_LIVE_VOICE_CMD) and starts on the first clause; anything that sends
+    or submits waits until you finish speaking, and risky steps ask you first.
+    Stop it at any time: move the mouse, hold Escape, or touch ~/.radsim/computer.stop.
+
+  Examples:
+    $ /live open the downloads folder and sort by date
+    $ /live voice
+
+  Related: /help
+

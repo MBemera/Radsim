@@ -1,14 +1,24 @@
-# Computer use for RadSim: research and first build
+# Computer use for RadSim: research and the live feature
 
-Branch: `usemystuff`. Date: 15 December 2026.
+Branch: `usemystuff`. Date: 15 December 2026. No pull request; main is not changed.
 
 ## 1. Short answer
 
-OpenAI's Skydive (launched 14 December 2026) is fast because it stops taking one screenshot per step. It streams live video of the whole screen, and your voice, straight into one model, and it starts acting before you finish talking.
+OpenAI's Skydive (launched 14 December 2026) is fast because it cuts the waiting out of the loop. It watches the screen all the time, it starts acting while you are still talking, and it acts while the model is still producing its answer. Safety checks run beside it and stop risky steps.
 
-RadSim cannot do that part yet, because no public model API takes a live screen video stream. What RadSim can copy is everything around the model: very fast screen capture, knowing exactly when the screen has finished changing, doing many actions in one model call, sending a picture only when something changed, and Skydive's safety ideas (you take control by moving the mouse, it pauses before sends and deletes).
+RadSim now does the same things itself, with any model RadSim already supports (Claude, OpenAI, OpenRouter, the ChatGPT plan). It is built into RadSim as its own feature, not as a link to OpenAI or Skydive:
 
-This branch adds a `computer` tool to RadSim that does that. In a sandbox screen it captures the screen in about 2 ms (ImageMagick takes about 108 ms), and one "click, wait for the app, show me the result" step takes about 85 ms (fast mode) to 105 ms (default mode) on our side for a normal app. The model's own thinking time is now the slow part.
+1. **It watches the screen all the time.** On Wayland the compositor tells RadSim when something changed, so RadSim gets a new picture only when there is one.
+2. **It starts before you finish.** The request is a growing text from typing or a speech-to-text program. RadSim starts once it has a clear first part.
+3. **It acts while the model writes.** RadSim reads the model's tool call as it streams and runs each action the moment it is complete.
+4. **The safety stops stay.** Nothing that sends or submits runs until you have finished speaking. Risky steps still wait for your yes. Your stop file, Escape or mouse movement stops it.
+
+Linux comes first. One runtime chooser picks the right path: the native Wayland backend (Hyprland on Omarchy, Sway and other wlroots desktops), the desktop portal (GNOME, KDE), or X11. macOS stays as a second path, and Windows has a reserved slot.
+
+Numbers from this sandbox, with a scripted stand-in model (450 ms to first token, 90 tokens a second):
+
+- Typed request: the first action runs about **0.68 s** after the request, against about **1.43 s** when RadSim waits for the whole reply. Five clicks finish about **0.4 s** sooner.
+- Spoken request (150 words a minute): the clicks were done **3.2 s before the speaker finished**, and Enter went in **8 to 10 ms after** the last word. 15 of 15 runs passed.
 
 ## 2. What Skydive is
 
@@ -50,42 +60,74 @@ What the demos teach us:
 3. Slow apps are now the limit, not the model. Knowing exactly when an app has finished drawing matters.
 4. Every demo stops for things only the person may do (permission prompts, sends).
 
-## 3. Other ways to do computer use
+## 3. How Skydive's operation maps onto RadSim
 
-| Approach | How it works | Good | Bad |
-|---|---|---|---|
-| Screenshot loop (Anthropic computer use Oct 2024, OpenAI Operator and CUA Jan 2025, Gemini 2.5 Computer Use Oct 2025) | Model asks for a screenshot, picks one action, repeat. | Works with any app. Public APIs exist. | One model round trip per action. Slow. Easy to act on an old picture. |
-| Accessibility tree | Read the app's UI tree (macOS AX, Windows UIA, AT-SPI) and act on named elements. | Exact, cheap, no vision needed. | Many apps expose poor trees. Games, canvases and remote desktops expose nothing. |
-| Browser only (CDP, Playwright) | Drive a browser through its debug protocol. | Very fast and exact on web pages. | Web only. RadSim already has this. |
-| Live video (Skydive) | Stream screen video and audio to one model. | Fastest; sees motion and timing. | Needs a model and a server built for it. No public API. |
+| What Skydive does | How RadSim does it | Code |
+|---|---|---|
+| Live video of the screen | A watcher thread on its own connection. On Wayland it asks the compositor for a copy only when the screen is damaged. On X11 it reads shared memory every 4 ms. | `radsim/computer/live_view.py` |
+| Knows when the result has finished drawing | Waits for the first change, then a short quiet time, then one confirm capture. The picture is encoded while it waits, so it is ready the moment the screen is still. | `session.py` (`_settle_live`, `_encode_ahead`) |
+| Voice in, no wait for the end | `IntentStream` holds the request as it grows. It is "ready" when final, or at 4 words with a clause end or a 0.35 s pause. A speech program of your choice feeds it (`RADSIM_LIVE_VOICE_CMD`). | `radsim/live/intent.py` |
+| Acts while the model is still producing | The three model clients now pass on tool-input text as it streams. A streaming JSON parser hands over each action the moment its closing brace arrives, and a worker thread runs it at once. | `radsim/live/stream_parser.py`, `radsim/computer/streaming.py`, `api_client.py`, `chatgpt_client.py` |
+| Safety checks beside the agent | The guard reviews every action again, together with all actions before it. It stops at the first action that is blocked, needs a yes, or would send or submit while you are still speaking. | `streaming.py` (`ActionStream.feed`) |
+| Pauses before sends | A send held while you speak runs when you finish. A step that needs your yes asks you, then runs. | `radsim/live/agent.py` (`_after_pause`) |
+| Small, fast context | Only the newest screenshot stays in the history. A changed request is sent as an update on the next turn. | `agent.py` |
+| Your control wins | Stop file, Escape (X11, macOS), mouse movement (where the desktop reports the pointer). | `guard.py` |
 
-## 4. What RadSim now has
+How to use it: `/live open the downloads folder and sort by date`, or `/live voice` with `RADSIM_LIVE_VOICE_CMD` set to a program that prints `partial: ...` and `final: ...` lines. The first use asks once for 30 minutes of screen control.
 
-A new `computer` tool (`radsim/computer/`, `radsim/tools/computer.py`). It is one tool for the model, with these parts:
+## 4. Platforms
 
-1. **Fast capture.** On Linux X11 it reads the screen through shared memory (MIT-SHM) with plain `ctypes`, so no new Python packages. About 2 ms for a 1920x1080 screen.
-2. **Know when the screen is done.** After each action it checks the screen every 2 to 3 ms (a checksum per row). It waits for the first change, then for a short quiet time (25 ms in fast mode, 40 ms in default). No fixed sleeps. Tiny changes like a blinking cursor do not count.
-3. **Many actions in one call.** The model can send up to 50 actions (click a field, type, press Enter) in one call and gets one screenshot back. Short quiet waits run between actions only where needed.
-4. **Picture only when something changed.** If nothing changed, no picture is sent. When something changed, the tool also says where (`changed_box`), and `zoom` gives a sharp crop for small text.
-5. **Old-picture protection.** If the screen changed where the model wants to click since its last picture, the tool does nothing and sends a fresh picture instead. If an app keeps drawing after the tool thought it was done, the tool learns to wait a little longer for that session (and slowly forgets).
-6. **Full keyboard.** Key combos and any Unicode text (é, €, 日本語) by temporarily mapping spare keycodes.
-7. **Coordinates.** The model works in the picture's pixels; the tool maps them to the real screen (works with HiDPI).
+| Desktop | Path | Screen | Input | Tested here |
+|---|---|---|---|---|
+| Hyprland (Omarchy), Sway, river, Wayfire, labwc, niri | Native Wayland (`wayland.py`, `wire.py`) | wlr-screencopy with damage | virtual pointer and virtual keyboard (RadSim writes its own keymap) | Yes, on Sway headless (wlroots). Not on real Hyprland. |
+| GNOME, KDE, COSMIC and other Wayland desktops | Desktop portal (`portal.py`, `dbus_min.py`) | ScreenCast through PipeWire (read with GStreamer's `pipewiresrc`), or the Screenshot portal | RemoteDesktop portal (keysyms, absolute pointer) | Against a fake portal on a private D-Bus, and the real portal service up to the start of a screen cast. Not on a real GNOME or KDE. |
+| Xorg sessions, Xvfb | X11 (`x11.py`) | MIT-SHM | XTest | Yes, on Xvfb. |
+| macOS | Quartz (`macos.py`) | CoreGraphics | CGEvent | No (needs a Mac). |
+| Windows | Reserved (`windows.py`) | Plan: DXGI Desktop Duplication | Plan: SendInput | Not built. |
 
-Backends: X11 (tested here), macOS through Quartz (written, not yet run on a Mac), Wayland through grim plus ydotool or wtype (written, not yet tested).
+The chooser (`backend.py`) tries them in that order at runtime. On a Wayland desktop it never drops to X11 by itself, because through Xwayland RadSim would see only X11 apps. If both Wayland paths fail it says why and names `RADSIM_COMPUTER_BACKEND=x11` as the explicit choice. RadSim adds no Python packages for any of this: the Wayland and D-Bus protocols are spoken in plain Python.
 
-## 5. Safety, modelled on Skydive
+### Omarchy setup
 
-| Skydive | RadSim `computer` tool |
-|---|---|
-| Asks for screen permission | Asks once per 30 minutes before it may see or control the screen, even in auto-confirm mode. |
-| Your mouse wins | Moving the mouse, holding Escape, or creating `~/.radsim/computer.stop` stops it between actions. |
-| Pauses before sends and deletes | Asks you first when typing then pressing Enter or clicking in a mail, chat, bank or checkout window; when a destructive shell command is typed in a terminal; when text looks like a secret key; or when the model says the step sends, posts, pays or deletes. |
-| Refuses risky actions | Never types card numbers, never controls password managers, never presses chords that end your session (Ctrl+Alt+Backspace, Ctrl+Alt+F1 to F12, Ctrl+Alt+Delete). |
-| Limits on fast loops | At most 5000 actions per session. |
-| Does not store video | Pictures are not saved. An audit log (`~/.radsim/computer_audit.jsonl`) records actions but never the text typed. |
-| Not given to helpers | Sub-agents never get the `computer` tool. |
+- Nothing to install. Hyprland already offers the protocols RadSim uses.
+- If you turn on Hyprland's permission system (`ecosystem:enforce_permissions`), allow RadSim's Python for screen copy and virtual input.
+- Wayland gives apps no global key state, so Escape cannot stop RadSim there. A stop key is one line in your Hyprland config, if you want it: `bind = SUPER, ESCAPE, exec, touch ~/.radsim/computer.stop`. This is your choice; RadSim does not change your config.
+- Hyprland reports the pointer position, so moving the mouse stops RadSim there (on Sway it cannot).
 
-## 6. Test results
+## 5. Test results
+
+### Native Wayland (Sway headless, wlroots, 1920x1080, 5 trials)
+
+| Mode | Look | Click and look | 5 clicks in one call | Type 40 chars + Enter | Checks passed | Late paints |
+|---|---|---|---|---|---|---|
+| Normal capture | 33 | 124 | 408 | 153 | 100% | 0 |
+| Live view on | 44 | 119 | 453 | 180 | 100% | 0 |
+
+Medians in milliseconds on RadSim's side. Screen copy takes about 16 ms (the compositor's frame pace); `grim` takes 62 ms for the same screen. The test app runs under Xwayland, which redraws in two steps about 20 ms apart and recompiles its keymap when the keymap changes; RadSim keeps all plain ASCII in one keymap, so typing never reloads it.
+
+### X11 (Xvfb, 1920x1080, 5 trials)
+
+| Mode | Look | Click and look | 5 clicks in one call | Type 40 chars + Enter | Checks passed |
+|---|---|---|---|---|---|
+| Normal capture | 35 | 101 | 233 | 143 | 100% |
+| Live view on | 40 | 103 | 241 | 136 | 100% |
+
+### The live loop (simulated model, 5 runs each)
+
+The model is a scripted stand-in: it finds the targets in the real screenshot and writes a real tool call at 450 ms to first token and 90 tokens a second. The screen, input, app and guard are real. Task: click 5 targets, type "hello", press Enter.
+
+| Backend | Way | First action | All 5 clicks done | Enter | Passed |
+|---|---|---|---|---|---|
+| Wayland | Classic (wait for the whole reply) | about 1430 ms | 1636 ms | 1637 ms | 5/5 |
+| Wayland | Streamed (act while writing) | 683 ms | 1219 ms | 1448 ms | 5/5 |
+| Wayland | Spoken (start on a partial request) | 681 ms | 3.2 s before the last word | 10 ms after the last word | 5/5 |
+| X11 | Classic | about 1430 ms | 1591 ms | 1592 ms | 5/5 |
+| X11 | Streamed | 683 ms | 1232 ms | 1454 ms | 5/5 |
+| X11 | Spoken | 680 ms | 3.2 s before the last word | 8 ms after the last word | 5/5 |
+
+Times are from the request (or the last spoken word). In every spoken run, Enter came after the speaker finished, never before. With a real model the gain grows with the length of the reply, because RadSim's work now overlaps the model's writing.
+
+### Phase 1: the computer tool on X11 (Xvfb)
 
 All tests ran on a private virtual screen (Xvfb, 1920x1080) with a small test app, never on a real desktop. The test app draws coloured targets and a text box, logs every click and key it receives, and can be made slow on purpose.
 
@@ -109,30 +151,47 @@ What the numbers mean:
 - **Slow apps** (drawing 150 ms late): every check passed. The tool waits exactly as long as the app needs, so the time is the app's delay plus about 85 to 115 ms.
 - **Apps that draw in two steps** (a grey flash, then the final look): the first picture can show the grey step. On the next call the tool sees the late change, refuses to click on the old picture, sends a fresh one, and learns to wait longer. This happened once or twice per app, then never again. No click ever landed on the wrong target in any trial.
 
+### Unit tests
 
-Unit tests: `tests/test_computer_use.py`, 34 tests, all pass. They cover action parsing, the safety guard, picture encoding, the old-picture protection, the kill switch, approval flow, the audit log, and one real end-to-end run on a private Xvfb screen.
+- `tests/test_computer_use.py` (34) and `tests/test_computer_live.py` (21): the stream parser under random chunking, intent rules, the voice reader, ActionStream (runs early, holds Enter while you speak, blocks, asks, stops), the live agent (acts before the reply ends, falls back when a provider does not stream, keeps one screenshot, waits for the end of speech), Wayland wire encoding, the keymap, Hyprland IPC with a fake socket, the backend chooser, D-Bus encoding, and the portal backend against a fake portal on a private bus. One opt-in test runs on a real wlroots compositor (`RADSIM_TEST_WAYLAND=1`). All pass.
+- Full suite in this sandbox: 234 failed before the help fixture for `/live` was added, 233 after, the same 233 as main (packages from `pyproject.toml` are not installed here). No new failures.
 
-How to run the benchmark yourself (Linux with Xvfb):
+How to run the benchmarks:
 
 ```
-python -m benchmarks.computer_use.bench --trials 5
+python -m benchmarks.computer_use.bench --trials 5                      # X11 on Xvfb
+python -m benchmarks.computer_use.bench --backend wayland --display :0 --quick --trials 5 [--live]
+python -m benchmarks.computer_use.live_bench --backend wayland --trials 5 --live-view
 ```
 
-## 7. Limits
+## 6. Safety
 
-- The model is now the slow part. Our side is about 30 to 105 ms per step for normal apps; a model round trip is usually 1 to 5 seconds. Batching actions is the biggest win left.
-- No live video model is available through an API, so RadSim cannot match Skydive's "act while watching" or "start while you are still talking".
-- If an app draws in two steps more than about the quiet time apart, the first picture can miss the second step. RadSim catches this on the next call, refuses to click on the old picture, and learns to wait longer. In tests this cost one or two extra calls per app, and never a wrong click.
-- The macOS and Wayland backends have not run on real machines yet.
-- In this sandbox the full RadSim test suite already had 233 failing tests on main, because some packages from `pyproject.toml` were not installed. This branch adds no new failures.
+| Skydive | RadSim |
+|---|---|
+| Asks for screen permission | Asks once per 30 minutes, even in auto-confirm mode. GNOME and KDE also show their own dialog once. |
+| Your mouse wins | Stop file always; Escape on X11 and macOS; mouse movement where the desktop reports the pointer (X11, macOS, Hyprland). |
+| Starts on a partial request | Yes, but nothing that sends or submits (Enter, a typed newline, anything that needs a yes) runs until the request is final. |
+| Pauses before sends and deletes | Asks first for sends in mail, chat, bank or checkout windows, destructive terminal commands, secrets, and anything the model marks with `confirm_reason`. |
+| Refuses risky actions | Never types card numbers, never controls password managers, never presses session-ending chords. |
+| Limits | At most 5000 actions per session; 40 model calls per live run. |
+| Does not store video | Pictures are not saved. The audit log never records typed text. The portal's screenshot file is deleted at once. |
+| Not given to helpers | Sub-agents never get the `computer` tool. |
 
-## 8. What to build next
+## 7. Limits and what is not tested
 
-1. **Test the macOS backend on your Mac.** That is where RadSim users are and where Skydive runs.
-2. **Use the accessibility tree too.** Give the model element names and positions with each picture, so it clicks by name when it can and by pixel when it must.
-3. **Watch mode.** Return several small pictures over time (only the changed area) so the model can follow animations and video, the closest RadSim can get to Skydive's live video today.
-4. **Start before the prompt ends.** Let RadSim start the first safe step (open the app) while the model is still planning the rest.
-5. **When a live video API arrives,** add it as a new backend for the session. The capture and settle code is already built to feed it.
+- **Real Hyprland on Omarchy:** not run. The protocols are the same as Sway's, but Hyprland's own screencopy damage handling and its permission prompts need your machine. RadSim keeps one confirm capture in case Hyprland reports damage differently.
+- **GNOME and KDE:** not run. In this sandbox the portal service ran, and RadSim's D-Bus client created the session and chose the screen, but the screen cast could not start here because there is no GPU. Input through RemoteDesktop was tested only against a fake portal.
+- **HiDPI:** the coordinate scaling is in place but has not run on a scaled screen.
+- **macOS:** written, not run. **Windows:** planned, not built.
+- **Voice:** RadSim reads any speech-to-text program's output. Which program to use is your choice; none is installed by RadSim.
+- **Real models:** the live numbers use a scripted model. With a real model, the order of fields in the tool call matters: the live prompt asks for `mode` and `confirm_reason` before `actions`.
+
+## 8. What needs you
+
+1. Run `/live` on your Omarchy machine, with any model you use in RadSim, and tell me what it gets wrong.
+2. Decide on the Hyprland stop key bind (above), and whether to allow RadSim in Hyprland's permission system if you use it.
+3. Pick a speech-to-text program for `/live voice` (for example a whisper.cpp stream script), if you want voice.
+4. Say whether you want the GNOME and KDE path tested next on a real machine, or macOS.
 
 ## 9. Sources
 

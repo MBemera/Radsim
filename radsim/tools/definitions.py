@@ -290,7 +290,7 @@ TOOL_DEFINITIONS = [
             "mode": {
                 "type": "string",
                 "enum": ["default", "fast"],
-                "description": "default: 1280px PNG, waits a little longer for slow apps. fast: 1024px JPEG, shorter waits.",
+                "description": "default: 1280px PNG, waits a little longer for slow apps. fast: 1024px, shorter waits.",
             },
             "screenshot": {
                 "type": "string",

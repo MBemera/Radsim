@@ -173,7 +173,7 @@ class KillSwitch:
         keys_down = getattr(self.backend, "keys_down", None)
         if keys_down is not None and keys_down(["Escape"]):
             raise StopRequested("Stopped: Escape is held down")
-        if self.expected_pointer is not None:
+        if self.expected_pointer is not None and getattr(self.backend, "live_pointer", True):
             try:
                 px, py = self.backend.pointer()
             except (RuntimeError, OSError):
