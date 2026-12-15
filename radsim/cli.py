@@ -682,11 +682,12 @@ def main():
     from .log_config import configure_logging
 
     # Enable proven read-only parallel tool execution, schema routing, and
-    # SQLite FTS5 learning retrieval by default for CLI sessions (users can
-    # still opt out with =0 in their environment).
-    os.environ.setdefault("RADSIM_PARALLEL_TOOLS", "1")
-    os.environ.setdefault("RADSIM_TOOL_SCHEMA_ROUTING", "1")
-    os.environ.setdefault("RADSIM_LEARNING_FTS5", "1")
+    # SQLite FTS5 learning retrieval by default for real CLI sessions (users
+    # can still opt out with =0; skipped under pytest to keep test env hermetic).
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        os.environ.setdefault("RADSIM_PARALLEL_TOOLS", "1")
+        os.environ.setdefault("RADSIM_TOOL_SCHEMA_ROUTING", "1")
+        os.environ.setdefault("RADSIM_LEARNING_FTS5", "1")
 
     use_system_trust_store()
     configure_runtime_warnings()

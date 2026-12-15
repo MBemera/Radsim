@@ -126,8 +126,9 @@ class AgentApiMixin:
         from .tools import TOOL_DEFINITIONS
 
         tools = list(TOOL_DEFINITIONS)
-        if self._mcp_manager:
-            mcp_tools = self._mcp_manager.get_all_tools()
+        mcp_manager = getattr(self, "_mcp_manager", None)
+        if mcp_manager:
+            mcp_tools = mcp_manager.get_all_tools()
             if mcp_tools:
                 tools.extend(mcp_tools)
         return _without_locked_subagent_tools(tools, getattr(self.config, "provider", None))
