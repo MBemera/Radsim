@@ -820,6 +820,19 @@ DEFAULT_COMMAND_SPECS = [
             "Set autoConnect: true in config to connect on startup.",
         ],
     ),
+    _command(["/tasks", "/sidebar", "/panel"], "_cmd_tasks", "Toggle the right-side live task & activity bar", "display",
+        accepts_args=True, telegram_safe=False,
+        title="Right-Side Task Bar",
+        summary="Open or close a live right-hand side panel showing tasks, progress, tool activity, and background jobs.",
+        usage=["/tasks", "/tasks on", "/tasks off", "/tasks clear"],
+        details="Pins a live task & activity panel to the right side of the terminal using\n"
+            "VT420 left/right margins (Ghostty, Kitty, WezTerm, iTerm2) so normal chat\n"
+            "and streaming responses scroll cleanly on the left.\n\n"
+            "Shortcut: press Ctrl+B anytime at the prompt to toggle the panel.\n"
+            "On narrow (<90 cols) or non-TTY terminals, prints an inline task snapshot.",
+        examples=["/tasks", "/tasks on", "/tasks off", "/tasks clear"],
+        related=["/background", "/status", "/theme"],
+    ),
 ]
 
 

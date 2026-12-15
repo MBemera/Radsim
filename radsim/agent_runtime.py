@@ -4,7 +4,6 @@ import logging
 import re
 from pathlib import Path
 
-from .commands import CommandRegistry, detect_help_intent
 from .output import print_agent_response, print_error, print_warning
 from .prompts import get_system_prompt
 from .rate_limiter import BudgetExceeded, CircuitBreakerOpen, RateLimitExceeded
@@ -166,10 +165,12 @@ def _run_user_shell_command(command, agent):
 def run_single_shot(config, prompt, context_file=None, *, session_data=None):
     """Run a single-shot command and return the result."""
     from .agent import RadSimAgent
+    from .commands import CommandRegistry
     from .extension_loader import get_extension_loader
     from .user_hooks import fire_session_hooks
 
     agent = RadSimAgent(config, context_file)
+    agent.warm_client_async()
     _apply_session_data(agent, session_data)
     registry = CommandRegistry()
     agent.command_registry = registry
@@ -189,6 +190,7 @@ def run_interactive(config, context_file=None, *, session_data=None, initial_pro
     from .agent import RadSimAgent
     from .agent_config import get_agent_config_manager
     from .cli import set_active_agent
+    from .commands import CommandRegistry, detect_help_intent
     from .keybindings import check_action_hotkey, check_hotkey
     from .memory import load_memory
     from .modes import get_active_modes, toggle_mode
@@ -203,6 +205,7 @@ def run_interactive(config, context_file=None, *, session_data=None, initial_pro
     )
 
     agent = RadSimAgent(config, context_file)
+    agent.warm_client_async()
     _apply_session_data(agent, session_data)
     registry = CommandRegistry()
     agent.command_registry = registry
@@ -234,6 +237,12 @@ def run_interactive(config, context_file=None, *, session_data=None, initial_pro
         security_level=security_level,
         skill_count=skill_count,
     )
+    if getattr(config, "open_tasks_sidebar", False):
+        from .task_sidebar import get_task_sidebar
+
+        opened, msg = get_task_sidebar().open()
+        if not opened:
+            print_info(msg)
     if session_data:
         print_info(
             f"Resumed session {agent.session_id} ({len(agent.messages)} messages)"
@@ -300,6 +309,11 @@ def run_interactive(config, context_file=None, *, session_data=None, initial_pro
                 active_modes = get_active_modes()
                 user_input = print_prompt(active_modes, registry=registry)
             except (KeyboardInterrupt, EOFError):
+                import sys as _sys
+
+                _sb = _sys.modules.get("radsim.task_sidebar")
+                if _sb is not None:
+                    _sb.notify_if_open("close")
                 print("\nGoodbye!")
                 break
 
@@ -348,8 +362,17 @@ def run_interactive(config, context_file=None, *, session_data=None, initial_pro
                 names = ", ".join(p.name for p in attached_files)
                 print_info(f"Attached: {names}")
 
-            with agent._processing_lock:
-                response = agent.process_message(expanded_input)
+            import sys as _sys
+
+            _sb = _sys.modules.get("radsim.task_sidebar")
+            if _sb is not None:
+                _sb.notify_if_open("on_turn_start", user_input)
+            try:
+                with agent._processing_lock:
+                    response = agent.process_message(expanded_input)
+            finally:
+                if _sb is not None:
+                    _sb.notify_if_open("on_turn_end")
 
             _persist_agent_session(agent)
 

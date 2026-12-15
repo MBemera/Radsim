@@ -16,7 +16,7 @@ def test_run_login_rejects_dropped_providers():
 
 
 def test_known_providers():
-    assert set(login_module.PROVIDERS) == {"openrouter", "openai", "claude"}
+    assert set(login_module.PROVIDERS) == {"openrouter", "openai", "claude", "runpod"}
 
 
 def test_run_logout_unknown_provider_returns_2():

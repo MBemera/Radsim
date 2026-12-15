@@ -199,6 +199,11 @@ TOOL_VERBS = {
     "browser_click": "web",
     "browser_type": "web",
     "browser_screenshot": "web",
+    "runpod_list_gpus": "list",
+    "runpod_list_pods": "list",
+    "runpod_create_pod": "run",
+    "runpod_manage_pod": "run",
+    "runpod_exec": "shell",
 }
 
 

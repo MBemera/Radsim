@@ -176,6 +176,11 @@ def build_smoke_inputs(ws):
             "file_path": "multi.txt",
             "edits": [{"old_string": "multi edit", "new_string": "edited"}],
         },
+        "runpod_list_gpus": {"min_vram_gb": 24},
+        "runpod_list_pods": {},
+        "runpod_create_pod": {"name": "smoke-gpu", "model": "Qwen/Qwen2.5-Coder-32B-Instruct"},
+        "runpod_manage_pod": {"pod_id": "smoke_pod_1", "action": "stop"},
+        "runpod_exec": {"pod_id": "smoke_pod_1", "command": "nvidia-smi"},
     }
 
 

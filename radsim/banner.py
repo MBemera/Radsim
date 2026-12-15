@@ -1,9 +1,11 @@
 """Ghostty-grade TrueColor banner and kinetic boot animation engine for RadSim.
 
 Combines:
-- The faceted origami-prism "R" emblem generated via Nano Banana (stored in
-  docs/assets/radsim_emblem.jpg) compiled to a zero-dependency 14x12 TrueColor
-  half-block (▀/▄/█) pixel matrix for razor-sharp 2x vertical pixel resolution.
+- The faceted origami-prism Cloaked Agent emblem (stored in
+  radsim/assets/radsim_emblem.png and docs/assets/radsim_emblem.jpg), rendered
+  at full crisp resolution via the Kitty Graphics Protocol on Ghostty, Kitty,
+  and WezTerm, with a zero-dependency 14x12 TrueColor half-block (▀/▄/█) pixel
+  matrix fallback for all other terminals.
 - A 6-row architectural beveled RADSIM wordmark with 3D recessed shadow depth.
 - Ghostty DEC 2026 Synchronized Output (\x1b[?2026h ... \x1b[?2026l) for tear-free
   60fps framing, live Omarchy desktop palette sync, and brushed-metal specular sweep.
@@ -11,13 +13,15 @@ Combines:
 
 from __future__ import annotations
 
+import base64
 import math
 import os
 import sys
 import time
+from pathlib import Path
 
 from .terminal import supports_color
-from .theme import load_active_animation_level, load_active_palette, load_active_palette_name
+from .theme import load_active_animation_level, load_active_palette
 
 # Ghostty / modern terminal Synchronized Output (DEC private mode 2026)
 _SYNC_BEGIN = "\x1b[?2026h"
@@ -26,23 +30,27 @@ _HIDE_CURSOR = "\x1b[?25l"
 _SHOW_CURSOR = "\x1b[?25h"
 _RESET = "\x1b[0m"
 
-# 14x12 TrueColor pixel matrix compiled from docs/assets/radsim_emblem.jpg
-# (Nano Banana faceted prism "R" emblem). Each cell is None (transparent) or (R, G, B).
-# Rendered as 6 terminal rows using Unicode half-blocks (▀ / ▄ / █) with 24-bit FG+BG RGB.
+_EMBLEM_PNG_PATH = Path(__file__).resolve().parent / "assets" / "radsim_emblem.png"
+_KITTY_CHUNK_SIZE = 4096
+
+# 14x12 TrueColor pixel matrix compiled from radsim/assets/radsim_emblem.png
+# (Cloaked Prism Agent emblem). Each cell is None (transparent) or (R, G, B).
+# Rendered as 6 terminal rows using Unicode half-blocks (▀ / ▄ / █) with 24-bit FG+BG RGB
+# on terminals without Kitty Graphics Protocol support.
 _N = None
 EMBLEM_PIXELS: tuple[tuple[tuple[int, int, int] | None, ...], ...] = (
-    ((53, 126, 162), _N, (59, 147, 192), (81, 206, 255), (83, 184, 245), (105, 176, 237), (129, 172, 237), (151, 167, 236), (162, 151, 232), (159, 122, 229), (159, 119, 220), _N, _N, _N),
-    ((81, 197, 255), (76, 172, 212), _N, (39, 101, 133), (81, 193, 252), (107, 195, 255), (127, 183, 255), (133, 160, 252), (133, 130, 244), (140, 129, 235), (161, 142, 233), (178, 134, 243), (116, 79, 154), _N),
-    ((84, 168, 240), (93, 200, 255), (100, 220, 255), (55, 118, 136), _N, (55, 108, 144), (54, 90, 135), (59, 81, 133), (67, 77, 132), (119, 146, 210), (155, 165, 251), (150, 124, 223), (171, 120, 240), (161, 106, 215)),
-    ((103, 158, 238), (99, 166, 241), (97, 211, 245), (108, 241, 255), _N, _N, _N, _N, _N, _N, (79, 86, 140), (149, 144, 236), (159, 127, 226), (169, 117, 228)),
-    ((120, 145, 234), (114, 142, 233), (110, 191, 248), (110, 252, 255), _N, _N, _N, _N, _N, _N, (108, 150, 187), (142, 155, 238), (147, 125, 229), (169, 125, 240)),
-    ((137, 130, 232), (146, 144, 254), (115, 136, 216), _N, _N, (75, 136, 159), (102, 150, 159), (116, 157, 162), (86, 181, 192), (120, 228, 255), (120, 178, 252), (128, 148, 246), (142, 133, 233), (100, 80, 148)),
-    ((159, 118, 231), (89, 73, 136), _N, (72, 133, 171), (117, 195, 255), (150, 222, 255), (178, 253, 255), (135, 245, 255), (94, 224, 246), (80, 170, 229), (96, 156, 233), (87, 108, 170), _N, _N),
-    (_N, (68, 76, 128), (113, 153, 238), (120, 227, 255), _N, (67, 119, 147), (106, 223, 255), (70, 155, 179), _N, _N, _N, _N, _N, _N),
-    ((129, 112, 204), (145, 140, 250), (127, 164, 236), (127, 207, 250), _N, _N, (48, 109, 151), (101, 191, 255), (107, 185, 240), (132, 197, 246), (126, 158, 208), _N, _N, _N),
-    ((160, 117, 233), (147, 128, 226), (155, 176, 252), (144, 184, 251), _N, _N, _N, (59, 85, 130), (124, 156, 255), (126, 143, 234), (153, 160, 247), (157, 147, 226), _N, _N),
-    ((171, 115, 232), (174, 141, 243), (122, 116, 181), (37, 39, 59), _N, _N, _N, _N, (64, 65, 111), (147, 131, 239), (152, 118, 230), (173, 125, 240), (172, 124, 228), (60, 43, 79)),
-    ((162, 110, 212), (72, 53, 96), _N, _N, _N, _N, _N, _N, _N, _N, _N, (124, 92, 174), (146, 108, 204), (122, 86, 168)),
+    (_N, _N, _N, _N, _N, (105, 197, 244), (97, 194, 244), (109, 153, 238), (116, 155, 235), _N, _N, _N, _N, _N),
+    (_N, _N, _N, (95, 197, 240), (97, 195, 244), (94, 195, 244), (95, 195, 245), (109, 152, 239), (114, 154, 239), (115, 154, 237), (121, 148, 230), _N, _N, _N),
+    (_N, _N, _N, (75, 225, 251), (87, 200, 246), (92, 193, 244), (212, 246, 255), (212, 246, 255), (112, 152, 240), (119, 148, 237), (138, 130, 229), _N, _N, _N),
+    (_N, _N, (93, 221, 245), (72, 224, 252), (96, 199, 224), (105, 192, 229), (122, 206, 250), (132, 168, 244), (123, 155, 226), (134, 138, 215), (145, 124, 229), (160, 134, 225), _N, _N),
+    (_N, _N, (79, 222, 250), (86, 198, 240), (17, 20, 30), (17, 20, 30), (17, 20, 30), (17, 20, 30), (17, 20, 30), (17, 20, 30), (158, 132, 232), (165, 127, 228), _N, _N),
+    (_N, _N, (91, 202, 237), (64, 152, 224), (17, 20, 30), (86, 236, 255), (17, 20, 30), (17, 20, 30), (86, 236, 255), (17, 20, 30), (146, 118, 224), (164, 125, 225), _N, _N),
+    (_N, (95, 182, 228), (82, 166, 229), (56, 105, 147), (17, 20, 30), (72, 224, 252), (17, 20, 30), (17, 20, 30), (72, 224, 252), (17, 20, 30), (96, 79, 144), (149, 116, 223), (157, 123, 222), _N),
+    (_N, _N, (90, 169, 233), (81, 150, 210), (17, 20, 30), (17, 20, 30), (17, 20, 30), (17, 20, 30), (17, 20, 30), (17, 20, 30), (138, 109, 204), (156, 122, 225), _N, _N),
+    (_N, (81, 223, 248), (72, 198, 237), (78, 157, 223), (82, 168, 238), (20, 24, 36), (17, 20, 30), (17, 20, 30), (20, 24, 36), (156, 128, 232), (142, 108, 214), (176, 126, 225), (200, 148, 235), _N),
+    ((114, 221, 240), (77, 223, 248), (76, 221, 249), (80, 215, 250), (100, 164, 235), (102, 147, 229), (118, 168, 248), (128, 140, 236), (123, 117, 219), (148, 124, 224), (197, 143, 235), (198, 142, 235), (198, 146, 234), (194, 157, 226)),
+    (_N, _N, (101, 220, 245), (87, 216, 249), (92, 198, 247), (113, 160, 240), (114, 157, 238), (116, 127, 226), (132, 128, 227), (184, 139, 234), (200, 150, 235), (202, 159, 235), _N, _N),
+    (_N, _N, _N, _N, _N, (114, 158, 235), (115, 157, 236), (113, 127, 223), (128, 131, 223), _N, _N, _N, _N, _N),
 )
 
 EMBLEM_WIDTH = len(EMBLEM_PIXELS[0])
@@ -76,7 +84,63 @@ BANNER_HEIGHT = len(RADSIM_BANNER_LINES)
 
 _FACE_GLYPHS = frozenset("█")
 _SHADOW_GLYPHS = frozenset("╔╗╚╝═║")
-_EMBLEM_CORE = (6.0, 6.0)  # White-cyan core spark coordinate inside 14x12 emblem
+_EMBLEM_CORE = (6.5, 5.5)  # Center coordinate between the agent's glowing cyan eyes
+
+
+def supports_kitty_graphics() -> bool:
+    """Return True when the terminal supports Kitty Graphics Protocol inline PNGs."""
+    if not supports_color() or not sys.stdout.isatty():
+        return False
+    if os.environ.get("TMUX") or os.environ.get("STY"):
+        return False
+    if not _EMBLEM_PNG_PATH.is_file():
+        return False
+
+    term_program = os.environ.get("TERM_PROGRAM", "").lower()
+    term = os.environ.get("TERM", "").lower()
+    if term_program in ("ghostty", "kitty", "wezterm"):
+        return True
+    if "ghostty" in term or "kitty" in term:
+        return True
+    return bool(os.environ.get("GHOSTTY_RESOURCES_DIR") or os.environ.get("KITTY_WINDOW_ID"))
+
+
+def _build_kitty_graphics_sequence(
+    png_bytes: bytes,
+    *,
+    rows: int = BANNER_HEIGHT,
+) -> str:
+    """Encode PNG bytes into a chunked Kitty Graphics Protocol display sequence."""
+    payload = base64.b64encode(png_bytes).decode("ascii")
+    if not payload:
+        return ""
+
+    chunks = [
+        payload[i : i + _KITTY_CHUNK_SIZE]
+        for i in range(0, len(payload), _KITTY_CHUNK_SIZE)
+    ]
+    parts: list[str] = []
+    last_idx = len(chunks) - 1
+    for idx, chunk in enumerate(chunks):
+        more = 1 if idx < last_idx else 0
+        if idx == 0:
+            parts.append(f"\x1b_Ga=T,f=100,r={rows},C=1,q=2,m={more};{chunk}\x1b\\")
+        else:
+            parts.append(f"\x1b_Gm={more};{chunk}\x1b\\")
+    return "".join(parts)
+
+
+def _render_kitty_emblem_overlay(total_lines: int, *, col_offset: int = 3) -> str:
+    """Return escape sequence that places the crisp HD emblem PNG in the banner slot."""
+    try:
+        png_bytes = _EMBLEM_PNG_PATH.read_bytes()
+    except OSError:
+        return ""
+    graphics = _build_kitty_graphics_sequence(png_bytes, rows=BANNER_HEIGHT)
+    if not graphics:
+        return ""
+    col_move = f"\x1b[{col_offset}C" if col_offset > 0 else ""
+    return f"\x1b[{total_lines}A\r{col_move}{graphics}\x1b[{total_lines}B\r"
 
 
 def supports_truecolor() -> bool:
@@ -260,6 +324,82 @@ def _render_emblem_row(
     return "".join(parts)
 
 
+def _render_wordmark_row(
+    row_idx: int,
+    colors: dict[str, tuple[int, int, int]],
+    *,
+    reveal_col: float | None = None,
+    sheen_center: float | None = None,
+    truecolor: bool = True,
+) -> str:
+    """Render one terminal row of the architectural beveled RADSIM wordmark."""
+    primary = colors["primary"]
+    accent = colors["accent"]
+    white = colors["white"]
+    wordmark_start = EMBLEM_WIDTH + _GAP_WIDTH
+    wordmark_width = max(len(RADSIM_WORDMARK_LINES[0]) - 1, 1)
+    height = max(BANNER_HEIGHT - 1, 1)
+    row_lift = 1.08 - 0.16 * (row_idx / height)
+
+    chunks: list[str] = []
+    wordmark = RADSIM_WORDMARK_LINES[row_idx]
+    for w_col, ch in enumerate(wordmark):
+        global_col = wordmark_start + w_col
+        if ch == " ":
+            chunks.append(" ")
+            continue
+
+        if reveal_col is not None:
+            dist = global_col - reveal_col
+            if dist > 2.2:
+                chunks.append(" ")
+                continue
+            if dist > 1.0:
+                ch_out = "░" if ch in _FACE_GLYPHS else "·"
+                if truecolor:
+                    glow = _lerp_rgb(primary, white, 0.55)
+                    chunks.append(_fg(_scale_rgb(glow, 0.6)) + ch_out)
+                else:
+                    chunks.append(ch_out)
+                continue
+            if dist > 0.0:
+                ch_out = "▓" if ch in _FACE_GLYPHS else ch
+                if truecolor:
+                    glow = _lerp_rgb(primary, white, 0.8)
+                    chunks.append(_fg(glow) + ch_out)
+                else:
+                    chunks.append(ch_out)
+                continue
+
+        if not truecolor:
+            chunks.append(ch)
+            continue
+
+        t = w_col / wordmark_width
+        base_rgb = _lerp_rgb(primary, accent, t)
+
+        if ch in _SHADOW_GLYPHS:
+            rgb = _scale_rgb(base_rgb, 0.40)
+        else:
+            rgb = _scale_rgb(base_rgb, row_lift)
+
+        if sheen_center is not None:
+            diag_pos = global_col - row_idx * 1.4
+            delta = abs(diag_pos - sheen_center)
+            if delta < 7.0:
+                intensity = math.exp(-((delta / 3.1) ** 2))
+                if ch in _SHADOW_GLYPHS:
+                    rgb = _lerp_rgb(rgb, base_rgb, intensity * 0.65)
+                else:
+                    rgb = _lerp_rgb(rgb, white, intensity * 0.82)
+
+        chunks.append(_fg(rgb) + ch)
+
+    if truecolor:
+        chunks.append(_RESET)
+    return "".join(chunks)
+
+
 def _render_banner_frame(
     colors: dict[str, tuple[int, int, int]],
     *,
@@ -267,26 +407,18 @@ def _render_banner_frame(
     emblem_glow: float = 1.0,
     sheen_center: float | None = None,
     truecolor: bool = True,
+    blank_emblem: bool = False,
 ) -> list[str]:
-    """Render one unified frame of the Nano Banana emblem + beveled RADSIM wordmark."""
-    primary = colors["primary"]
-    accent = colors["accent"]
-    white = colors["white"]
-    wordmark_start = EMBLEM_WIDTH + _GAP_WIDTH
-    wordmark_width = max(len(RADSIM_WORDMARK_LINES[0]) - 1, 1)
-    height = max(BANNER_HEIGHT - 1, 1)
-
+    """Render one unified frame of the Cloaked Prism Agent emblem + beveled RADSIM wordmark."""
     max_emblem_radius = 12.0
     emblem_radius = None if emblem_glow >= 1.0 else max(0.8, emblem_glow * max_emblem_radius)
 
     rendered_lines: list[str] = []
     for row_idx in range(BANNER_HEIGHT):
-        row_lift = 1.08 - 0.16 * (row_idx / height)
-        chunks: list[str] = ["  "]
-
-        # Left: Nano Banana 2x-vertical TrueColor half-block emblem
-        chunks.append(
-            _render_emblem_row(
+        emblem_part = (
+            " " * EMBLEM_WIDTH
+            if blank_emblem
+            else _render_emblem_row(
                 row_idx,
                 colors,
                 emblem_radius=emblem_radius,
@@ -294,65 +426,14 @@ def _render_banner_frame(
                 truecolor=truecolor,
             )
         )
-        chunks.append(" " * _GAP_WIDTH)
-
-        # Right: Architectural beveled RADSIM wordmark
-        wordmark = RADSIM_WORDMARK_LINES[row_idx]
-        for w_col, ch in enumerate(wordmark):
-            global_col = wordmark_start + w_col
-            if ch == " ":
-                chunks.append(" ")
-                continue
-
-            if reveal_col is not None:
-                dist = global_col - reveal_col
-                if dist > 2.2:
-                    chunks.append(" ")
-                    continue
-                if dist > 1.0:
-                    ch_out = "░" if ch in _FACE_GLYPHS else "·"
-                    if truecolor:
-                        glow = _lerp_rgb(primary, white, 0.55)
-                        chunks.append(_fg(_scale_rgb(glow, 0.6)) + ch_out)
-                    else:
-                        chunks.append(ch_out)
-                    continue
-                if dist > 0.0:
-                    ch_out = "▓" if ch in _FACE_GLYPHS else ch
-                    if truecolor:
-                        glow = _lerp_rgb(primary, white, 0.8)
-                        chunks.append(_fg(glow) + ch_out)
-                    else:
-                        chunks.append(ch_out)
-                    continue
-
-            if not truecolor:
-                chunks.append(ch)
-                continue
-
-            t = w_col / wordmark_width
-            base_rgb = _lerp_rgb(primary, accent, t)
-
-            if ch in _SHADOW_GLYPHS:
-                rgb = _scale_rgb(base_rgb, 0.40)
-            else:
-                rgb = _scale_rgb(base_rgb, row_lift)
-
-            if sheen_center is not None:
-                diag_pos = global_col - row_idx * 1.4
-                delta = abs(diag_pos - sheen_center)
-                if delta < 7.0:
-                    intensity = math.exp(-((delta / 3.1) ** 2))
-                    if ch in _SHADOW_GLYPHS:
-                        rgb = _lerp_rgb(rgb, base_rgb, intensity * 0.65)
-                    else:
-                        rgb = _lerp_rgb(rgb, white, intensity * 0.82)
-
-            chunks.append(_fg(rgb) + ch)
-
-        if truecolor:
-            chunks.append(_RESET)
-        rendered_lines.append("".join(chunks))
+        wordmark_part = _render_wordmark_row(
+            row_idx,
+            colors,
+            reveal_col=reveal_col,
+            sheen_center=sheen_center,
+            truecolor=truecolor,
+        )
+        rendered_lines.append("  " + emblem_part + (" " * _GAP_WIDTH) + wordmark_part)
 
     return rendered_lines
 
@@ -401,6 +482,23 @@ def _write_frame_in_place(lines: list[str], *, move_up: int = 0) -> None:
     sys.stdout.flush()
 
 
+def _write_wordmark_frame_in_place(
+    wordmark_lines: list[str],
+    hairline: str,
+    *,
+    move_up: int,
+) -> None:
+    """Update only the RADSIM wordmark and hairline while leaving the HD emblem untouched."""
+    wordmark_col = 2 + EMBLEM_WIDTH + _GAP_WIDTH + 1  # 1-based terminal column
+    buf = [_SYNC_BEGIN, f"\x1b[{move_up}A"]
+    for line in wordmark_lines:
+        buf.append(f"\x1b[{wordmark_col}G\x1b[K{line}\n")
+    buf.append(f"\r\x1b[2K{hairline}\n")
+    buf.append(_SYNC_END)
+    sys.stdout.write("".join(buf))
+    sys.stdout.flush()
+
+
 def _format_telemetry_lines(
     provider: str,
     model: str,
@@ -415,54 +513,33 @@ def _format_telemetry_lines(
     colors: dict[str, tuple[int, int, int]],
     truecolor: bool,
 ) -> list[str]:
-    """Build sleek, borderless Ghostty-native metadata lines beneath the wordmark."""
+    """Build one minimal, centered metadata line beneath the hairline divider."""
+    width = 63  # Matches the 30 + 3 + 30 hairline divider above
     place = f"{cwd_display} ({branch})" if branch else cwd_display
     effort = reasoning_effort if reasoning_effort and reasoning_effort != "none" else None
 
-    if not truecolor:
-        line1 = f"  {provider}/{model}" + (f" · {effort}" if effort else "") + f" · v{version}"
-        meta = [place]
-        if security_level:
-            meta.append(security_level)
-        if omarchy_theme:
-            meta.append(f"omarchy:{omarchy_theme}")
-        if skill_count:
-            meta.append(f"{skill_count} skills")
-        line2 = "  " + " · ".join(meta)
-        line3 = "  /help · /thinking · /theme · /safe · /resume · !<cmd>"
-        return [line1, line2, line3]
+    plain_parts = [model]
+    if effort:
+        plain_parts.append(effort)
+    plain_parts.append(place)
+    plain_line = " · ".join(plain_parts)
+    pad = " " * max(0, (width - len(plain_line)) // 2)
 
-    p = _fg(colors["primary"])
-    a = _fg(colors["accent"])
+    if not truecolor:
+        return [f"  {pad}{plain_line}"]
+
+    w = _fg(_lerp_rgb(colors["white"], colors["primary"], 0.25))
     m = _fg(colors["muted"])
-    d = _fg(_scale_rgb(colors["muted"], 0.72))
-    g = _fg(colors["success"])
+    d = _fg(_scale_rgb(colors["muted"], 0.62))
     r = _RESET
     dot = f"{d} · {r}"
 
-    line1_parts = [f"{p}{model}{r}", f"{m}{provider}{r}"]
+    styled_parts = [f"{w}{model}{r}"]
     if effort:
-        line1_parts.append(f"{a}{effort}{r}")
-    line1_parts.append(f"{d}v{version}{r}")
-    line1 = "  " + dot.join(line1_parts)
+        styled_parts.append(f"{m}{effort}{r}")
+    styled_parts.append(f"{d}{place}{r}")
 
-    line2_parts = [f"{m}{place}{r}"]
-    if security_level:
-        badge_color = g if security_level == "direct" else _fg(colors["warning"])
-        line2_parts.append(f"{badge_color}{security_level}{r}")
-    if omarchy_theme:
-        line2_parts.append(f"{a}omarchy:{omarchy_theme}{r}")
-    else:
-        palette_name = load_active_palette_name()
-        line2_parts.append(f"{d}theme:{palette_name}{r}")
-    if skill_count:
-        line2_parts.append(f"{m}{skill_count} skills{r}")
-    line2 = "  " + dot.join(line2_parts)
-
-    cmds = ("/help", "/thinking", "/theme", "/safe", "/resume", "!<cmd>")
-    line3 = "  " + dot.join(f"{p}{cmd}{r}" for cmd in cmds)
-
-    return [line1, line2, line3]
+    return [f"  {pad}{dot.join(styled_parts)}"]
 
 
 def render_boot_banner(
@@ -478,96 +555,139 @@ def render_boot_banner(
     skill_count: int = 0,
     animated: bool = True,
 ) -> None:
-    """Render the Nano Banana TrueColor emblem + RADSIM wordmark Ghostty animation."""
+    """Render the Cloaked Prism Agent emblem + RADSIM wordmark Ghostty animation."""
     truecolor = supports_truecolor()
+    kitty_graphics = truecolor and supports_kitty_graphics()
     animation_level = load_active_animation_level()
     run_animation = animated and animation_level == "full" and supports_color()
     colors = _active_rgb_palette()
+    total_lines = BANNER_HEIGHT + 1  # 6 banner rows + 1 hairline row
 
     sys.stdout.write("\n")
 
     if run_animation:
-        total_lines = BANNER_HEIGHT + 1  # 6 banner rows + 1 hairline row
         wordmark_start = EMBLEM_WIDTH + _GAP_WIDTH
         sys.stdout.write(_HIDE_CURSOR)
         sys.stdout.flush()
         try:
-            first_paint = True
-
-            # Stage 1: Nano Banana prism radial core ignition (10 frames, ~180ms)
-            for step in range(10):
-                glow = _ease_out_cubic((step + 1) / 10)
-                frame = _render_banner_frame(
+            if kitty_graphics:
+                # Paint reserved banner canvas and place crisp HD agent PNG once
+                initial_frame = _render_banner_frame(
                     colors,
                     reveal_col=0.0,
-                    emblem_glow=glow,
-                    truecolor=truecolor,
-                )
-                frame.append(_render_hairline(colors, progress=0.0, truecolor=truecolor))
-                _write_frame_in_place(frame, move_up=0 if first_paint else total_lines)
-                first_paint = False
-                time.sleep(0.018)
-
-            # Stage 2: Kinetic shutter materialize across RADSIM (15 frames, ~270ms)
-            for step in range(15):
-                frac = _ease_out_cubic((step + 1) / 15)
-                reveal = wordmark_start + frac * (BANNER_WIDTH - wordmark_start + 3)
-                frame = _render_banner_frame(
-                    colors,
-                    reveal_col=reveal,
                     emblem_glow=1.0,
                     truecolor=truecolor,
+                    blank_emblem=True,
                 )
-                frame.append(_render_hairline(colors, progress=frac * 0.65, truecolor=truecolor))
-                _write_frame_in_place(frame, move_up=total_lines)
-                time.sleep(0.018)
+                initial_frame.append(_render_hairline(colors, progress=0.0, truecolor=truecolor))
+                _write_frame_in_place(initial_frame, move_up=0)
+                overlay = _render_kitty_emblem_overlay(total_lines)
+                if overlay:
+                    sys.stdout.write(_SYNC_BEGIN + overlay + _SYNC_END)
+                    sys.stdout.flush()
 
-            # Stage 3: Unified diagonal specular sheen across emblem + wordmark (18 frames, ~320ms)
-            for step in range(18):
-                frac = (step + 1) / 18
-                sheen = -6.0 + frac * (BANNER_WIDTH + 18.0)
-                hairline_prog = min(1.0, 0.65 + frac * 0.55)
-                frame = _render_banner_frame(
-                    colors,
-                    reveal_col=None,
-                    emblem_glow=1.0,
-                    sheen_center=sheen,
-                    truecolor=truecolor,
-                )
-                frame.append(_render_hairline(colors, progress=hairline_prog, truecolor=truecolor))
-                _write_frame_in_place(frame, move_up=total_lines)
-                time.sleep(0.018)
+                # Stage 2: Kinetic shutter materialize across RADSIM (15 frames, ~270ms)
+                for step in range(15):
+                    frac = _ease_out_cubic((step + 1) / 15)
+                    reveal = wordmark_start + frac * (BANNER_WIDTH - wordmark_start + 3)
+                    wm_rows = [
+                        _render_wordmark_row(r, colors, reveal_col=reveal, truecolor=truecolor)
+                        for r in range(BANNER_HEIGHT)
+                    ]
+                    hairline = _render_hairline(colors, progress=frac * 0.65, truecolor=truecolor)
+                    _write_wordmark_frame_in_place(wm_rows, hairline, move_up=total_lines)
+                    time.sleep(0.018)
 
-            # Final crisp settled frame
-            final_frame = _render_banner_frame(colors, emblem_glow=1.0, truecolor=truecolor)
-            final_frame.append(_render_hairline(colors, progress=1.0, truecolor=truecolor))
-            _write_frame_in_place(final_frame, move_up=total_lines)
+                # Stage 3: Diagonal specular sheen across RADSIM (18 frames, ~320ms)
+                for step in range(18):
+                    frac = (step + 1) / 18
+                    sheen = wordmark_start - 4.0 + frac * (BANNER_WIDTH - wordmark_start + 16.0)
+                    hairline_prog = min(1.0, 0.65 + frac * 0.55)
+                    wm_rows = [
+                        _render_wordmark_row(r, colors, sheen_center=sheen, truecolor=truecolor)
+                        for r in range(BANNER_HEIGHT)
+                    ]
+                    hairline = _render_hairline(colors, progress=hairline_prog, truecolor=truecolor)
+                    _write_wordmark_frame_in_place(wm_rows, hairline, move_up=total_lines)
+                    time.sleep(0.018)
+
+                # Final crisp settled wordmark + hairline beside the HD agent PNG
+                final_wm = [
+                    _render_wordmark_row(r, colors, truecolor=truecolor)
+                    for r in range(BANNER_HEIGHT)
+                ]
+                final_hairline = _render_hairline(colors, progress=1.0, truecolor=truecolor)
+                _write_wordmark_frame_in_place(final_wm, final_hairline, move_up=total_lines)
+            else:
+                first_paint = True
+
+                # Stage 1: Prism radial core ignition (10 frames, ~180ms)
+                for step in range(10):
+                    glow = _ease_out_cubic((step + 1) / 10)
+                    frame = _render_banner_frame(
+                        colors,
+                        reveal_col=0.0,
+                        emblem_glow=glow,
+                        truecolor=truecolor,
+                    )
+                    frame.append(_render_hairline(colors, progress=0.0, truecolor=truecolor))
+                    _write_frame_in_place(frame, move_up=0 if first_paint else total_lines)
+                    first_paint = False
+                    time.sleep(0.018)
+
+                # Stage 2: Kinetic shutter materialize across RADSIM (15 frames, ~270ms)
+                for step in range(15):
+                    frac = _ease_out_cubic((step + 1) / 15)
+                    reveal = wordmark_start + frac * (BANNER_WIDTH - wordmark_start + 3)
+                    frame = _render_banner_frame(
+                        colors,
+                        reveal_col=reveal,
+                        emblem_glow=1.0,
+                        truecolor=truecolor,
+                    )
+                    frame.append(_render_hairline(colors, progress=frac * 0.65, truecolor=truecolor))
+                    _write_frame_in_place(frame, move_up=total_lines)
+                    time.sleep(0.018)
+
+                # Stage 3: Unified diagonal specular sheen across emblem + wordmark (18 frames, ~320ms)
+                for step in range(18):
+                    frac = (step + 1) / 18
+                    sheen = -6.0 + frac * (BANNER_WIDTH + 18.0)
+                    hairline_prog = min(1.0, 0.65 + frac * 0.55)
+                    frame = _render_banner_frame(
+                        colors,
+                        reveal_col=None,
+                        emblem_glow=1.0,
+                        sheen_center=sheen,
+                        truecolor=truecolor,
+                    )
+                    frame.append(_render_hairline(colors, progress=hairline_prog, truecolor=truecolor))
+                    _write_frame_in_place(frame, move_up=total_lines)
+                    time.sleep(0.018)
+
+                # Final crisp settled frame
+                final_frame = _render_banner_frame(colors, emblem_glow=1.0, truecolor=truecolor)
+                final_frame.append(_render_hairline(colors, progress=1.0, truecolor=truecolor))
+                _write_frame_in_place(final_frame, move_up=total_lines)
         finally:
             sys.stdout.write(_SHOW_CURSOR)
             sys.stdout.flush()
     else:
-        final_frame = _render_banner_frame(colors, emblem_glow=1.0, truecolor=truecolor)
+        final_frame = _render_banner_frame(
+            colors,
+            emblem_glow=1.0,
+            truecolor=truecolor,
+            blank_emblem=kitty_graphics,
+        )
         final_frame.append(_render_hairline(colors, progress=1.0, truecolor=truecolor))
         for line in final_frame:
             sys.stdout.write(f"{line}\n")
+        if kitty_graphics:
+            overlay = _render_kitty_emblem_overlay(total_lines)
+            if overlay:
+                sys.stdout.write(overlay)
         sys.stdout.flush()
 
-    telemetry = _format_telemetry_lines(
-        provider,
-        model,
-        version,
-        cwd_display=cwd_display,
-        branch=branch,
-        reasoning_effort=reasoning_effort,
-        security_level=security_level,
-        omarchy_theme=omarchy_theme,
-        skill_count=skill_count,
-        colors=colors,
-        truecolor=truecolor,
-    )
-    sys.stdout.write("\n")
-    for line in telemetry:
-        sys.stdout.write(f"{line}\n")
     sys.stdout.write("\n")
     sys.stdout.flush()
 

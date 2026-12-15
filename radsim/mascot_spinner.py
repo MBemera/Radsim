@@ -4,8 +4,6 @@ Replaces the legacy ASCII kaomoji bot with a fluid, constant-width geometric
 waveform tailored for Ghostty and modern TrueColor terminals.
 """
 
-from rich.spinner import SPINNERS
-
 MASCOT_NAME = "mascot"
 
 # Seamless 10-frame traveling harmonic waveform (constant 6-column width,
@@ -24,6 +22,8 @@ MASCOT_STATIC = "▁▂▄▆▄▂"
 
 def register_mascot_spinner():
     """Register the kinetic wave spinner with Rich. Idempotent."""
+    from rich.spinner import SPINNERS
+
     SPINNERS[MASCOT_NAME] = {
         "interval": MASCOT_INTERVAL_MS,
         "frames": MASCOT_FRAMES,

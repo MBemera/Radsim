@@ -49,6 +49,7 @@ class Config:
     no_skills: bool = False
     no_context_files: bool = False
     extra_skill_paths: tuple[str, ...] = ()
+    open_tasks_sidebar: bool = False
     trust_mode: str = "medium"
     verbose: bool = False
     stream: bool = True
@@ -118,6 +119,13 @@ PROVIDER_MODELS = {
         ("mistralai/mistral-large-4-0", "Mistral: Mistral Large 4"),
         ("bytedance-seed/seed-2.0-code", "ByteDance Seed: Seed-2.0-Code"),
     ],
+    "runpod": [
+        ("Qwen/Qwen2.5-Coder-32B-Instruct", "Qwen 2.5 Coder 32B (vLLM on RunPod GPU)"),
+        ("Qwen/Qwen3-Coder-30B-A3B-Instruct", "Qwen 3 Coder 30B MoE (vLLM on RunPod GPU)"),
+        ("deepseek-ai/DeepSeek-R1-Distill-Qwen-32B", "DeepSeek R1 Distill 32B (RunPod GPU)"),
+        ("meta-llama/Llama-3.3-70B-Instruct", "Llama 3.3 70B Instruct (RunPod GPU)"),
+        ("mistralai/Devstral-Small-2505", "Devstral Small 24B (RunPod GPU)"),
+    ],
 }
 
 # Default model for each provider
@@ -125,6 +133,7 @@ DEFAULT_MODELS = {
     "openrouter": DEFAULT_OPENROUTER_MODEL,
     "openai": "gpt-5.4",
     "claude": "claude-opus-4-8",
+    "runpod": "Qwen/Qwen2.5-Coder-32B-Instruct",
 }
 
 # Runs on a ChatGPT plan through the Codex sign-in: no API key, and the model
@@ -137,6 +146,7 @@ PROVIDER_URLS = {
     "openrouter": "https://openrouter.ai/keys",
     "openai": "https://platform.openai.com/api-keys",
     "claude": "https://console.anthropic.com/settings/keys",
+    "runpod": "https://www.runpod.io/console/user/settings",
 }
 
 # Provider-specific environment variable names
@@ -144,6 +154,7 @@ PROVIDER_ENV_VARS = {
     "openrouter": "OPENROUTER_API_KEY",
     "openai": "OPENAI_API_KEY",
     "claude": "ANTHROPIC_API_KEY",
+    "runpod": "RUNPOD_API_KEY",
 }
 
 # Fallback models for automatic failover (in priority order)
@@ -1486,6 +1497,7 @@ def load_config(
     no_skills=False,
     no_context_files=False,
     extra_skill_paths=(),
+    open_tasks_sidebar=False,
 ):
     """Load configuration from environment or overrides."""
     # Load from env files and settings.json
@@ -1573,6 +1585,15 @@ def load_config(
             else None
         )
         model = model_override or last_model or saved_model or DEFAULT_SUBSCRIPTION_MODEL
+    elif provider == "runpod":
+        from .runpod import load_runpod_settings, resolve_runpod_base_url
+
+        runpod_settings = load_runpod_settings()
+        if not model and runpod_settings.get("model"):
+            model = runpod_settings["model"]
+        # GPU pod proxies running vLLM may not require a bearer key when base_url is configured.
+        if not api_key and resolve_runpod_base_url():
+            api_key = "EMPTY"
 
     # Global flags
     final_verbose = verbose or settings_config.get("verbose", False)
@@ -1654,6 +1675,7 @@ def load_config(
         no_skills=no_skills,
         no_context_files=no_context_files,
         extra_skill_paths=tuple(extra_skill_paths or ()),
+        open_tasks_sidebar=bool(open_tasks_sidebar),
         verbose=final_verbose,
         stream=final_stream,
         agent_config=agent_config,

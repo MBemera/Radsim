@@ -992,6 +992,41 @@ class CoreCommandHandlersMixin:
         except Exception:
             logger.debug("Recording the revert for learning failed", exc_info=True)
 
+    def _cmd_tasks(self, agent, args=None):
+        """Toggle or control the right-side live task & activity panel."""
+        from .task_sidebar import get_task_sidebar
+
+        sidebar = get_task_sidebar()
+        sub = (args[0].strip().lower() if args else "")
+
+        if sub in ("clear", "reset"):
+            sidebar.clear_activity()
+            print_success("Cleared task bar activity log.")
+            return
+
+        if sub in ("off", "close", "hide"):
+            sidebar.close()
+            print_info("Task bar closed.")
+            return
+
+        if sub in ("on", "open", "show"):
+            opened, msg = sidebar.open()
+            if opened:
+                print_success(msg)
+            else:
+                print_info(msg)
+                print(sidebar.render_inline_snapshot())
+            return
+
+        # Default: toggle
+        opened, msg = sidebar.toggle()
+        if opened:
+            print_success(msg)
+        else:
+            print_info(msg)
+            if not msg.startswith("Task bar closed"):
+                print(sidebar.render_inline_snapshot())
+
 
 def _extract_last_code_block(text):
     """Return the contents of the last fenced code block in a response."""

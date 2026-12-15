@@ -45,6 +45,18 @@ class HealthChecker:
         if self.config and getattr(self.config, "provider", None) == SUBSCRIPTION_PROVIDER:
             return self.check_subscription_sign_in()
 
+        if self.config and getattr(self.config, "provider", None) == "runpod":
+            from .runpod import resolve_runpod_base_url
+
+            base_url = resolve_runpod_base_url()
+            if base_url:
+                return True, f"RunPod GPU endpoint configured ({base_url})"
+            return (
+                False,
+                "RunPod endpoint not configured (run `radsim runpod connect <pod_id>` "
+                "or set RUNPOD_BASE_URL / RUNPOD_ENDPOINT_ID)",
+            )
+
         if self.config and self.config.api_key:
             # Mask the key for display
             masked = self.config.api_key[:8] + "..." if len(self.config.api_key) > 8 else "***"
@@ -55,6 +67,7 @@ class HealthChecker:
             "OPENROUTER_API_KEY",
             "OPENAI_API_KEY",
             "ANTHROPIC_API_KEY",
+            "RUNPOD_API_KEY",
             "RADSIM_API_KEY",
         ]
 

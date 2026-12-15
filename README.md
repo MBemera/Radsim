@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/radsim_banner.png" alt="RadSim — radically simple agents" width="520">
+  <img src="docs/assets/radsim_banner.png" alt="RadSim — radically simple agents" width="640">
 </p>
 
 # RadSim
@@ -61,17 +61,20 @@ Two design choices fall out of this:
   disk wipes) and `~/.radsim/.env` stay protected. Want classic confirmation
   prompts and CWD confinement? Run `radsim --safe` or `/safe` anytime.
 
-- **Native Omarchy Linux support.** On [Omarchy](https://omarchy.org/), RadSim
-  automatically follows your active Omarchy desktop theme (`colors.toml`),
-  uses a crisp compact startup header and status footer (context %, `tok/s`),
-  loads shared `~/.agents/AGENTS.md` instructions and `~/.agents/skills/*/SKILL.md`
-  skills, and uses `systemd-inhibit`, `wl-copy`, and optional `bwrap` sandboxing.
+- **Native Omarchy & Ghostty support.** On [Omarchy](https://omarchy.org/) and
+  [Ghostty](https://ghostty.org/), RadSim automatically follows your active
+  desktop theme (`colors.toml`), renders a razor-sharp inline Cloaked Agent
+  emblem via the Kitty Graphics Protocol, includes a toggleable right-side live
+  **Task Bar** (`Ctrl+B`, `/tasks`, or `radsim --tasks`), loads shared
+  `~/.agents/AGENTS.md` instructions and `~/.agents/skills/*/SKILL.md` skills,
+  and uses `systemd-inhibit`, `wl-copy`, and optional `bwrap` sandboxing.
   Run `radsim omarchy setup` to install the Omarchy desktop launcher and sync defaults.
 
 ## Why OpenRouter is the default provider
 
-RadSim supports `openrouter`, `openai`, and `claude` directly. OpenRouter is the
-recommended starting point because:
+RadSim supports `openrouter`, `openai`, `claude`, `chatgpt` (subscription), and
+`runpod` (self-hosted GPUs / vLLM) directly. OpenRouter is the recommended
+starting point because:
 
 - **One key, many models.** The curated selector includes GLM 5.3, Claude 5,
   GPT-5.6, Kimi K3, Gemini 3.7 Flash, Grok 4.6, Qwen3.8 Max, and other current
@@ -268,6 +271,7 @@ You can re-enter the wizard at any time with `radsim --setup`. Once configured:
 ```bash
 # Interactive mode (Pi-style direct mode by default)
 radsim
+radsim --tasks              # Open the live right-side Task Bar on startup (or press Ctrl+B anytime)
 
 # Continue the most recent session for this directory, or pick one to resume
 radsim -c
@@ -308,7 +312,7 @@ subscription**, which can switch the running session over without a restart.
 way the API-key logins do, so plain `radsim` uses it afterwards. `radsim logout
 chatgpt` switches back; your API keys and saved model are left untouched.
 
-Sessions are ordinary RadSim sessions: same banner, same 72 tools, same slash
+Sessions are ordinary RadSim sessions: same banner, same 77 tools, same slash
 commands, same memory and confirmations. Only the model call changes — it goes
 to your ChatGPT plan instead of an API key.
 
@@ -325,6 +329,41 @@ What is different from the API providers:
   `radsim models chatgpt`), not from RadSim's static provider lists.
 - The endpoint streams every response and rejects an output-token ceiling, so
   `--no-stream` and output caps do not apply to subscription turns.
+
+## Running local models on RunPod GPUs
+
+RadSim can launch and manage [RunPod](https://www.runpod.io/) GPU pods serving
+open-weight models (vLLM, SGLang, Ollama, or RunPod Serverless vLLM endpoints)
+and connect straight to them as `--provider runpod`.
+
+```bash
+# 1. Save your RunPod API key (validated against RunPod GraphQL, chmod 600)
+radsim login runpod
+
+# 2. Browse available GPUs and live hourly pricing
+radsim runpod gpus --min-vram 48
+
+# 3. Launch a GPU pod serving a local model via vLLM (auto-saves connection)
+radsim runpod launch --model Qwen/Qwen2.5-Coder-32B-Instruct --gpu "NVIDIA A100 80GB PCIe"
+
+#    Or connect to an existing pod, serverless endpoint, or custom OpenAI URL
+radsim runpod connect <pod_id>                # auto-discovers model via GET /models
+radsim runpod connect endpoint:<endpoint_id>  # RunPod Serverless vLLM
+radsim runpod connect https://<url>/v1        # Any custom/SSH-tunneled GPU server
+
+# 4. Run RadSim on your GPU model
+radsim -p runpod
+
+# 5. Inspect or manage pods anytime
+radsim runpod status
+radsim runpod pods
+radsim runpod stop <pod_id>
+radsim runpod terminate <pod_id>
+```
+
+You can also ask RadSim directly in chat to list GPUs, spin up/stop pods, or
+run commands over SSH using its built-in RunPod tools (`runpod_list_gpus`,
+`runpod_list_pods`, `runpod_create_pod`, `runpod_manage_pod`, `runpod_exec`).
 
 ## Where RadSim looks for `.env`
 
@@ -347,6 +386,7 @@ that typing them as a prompt would be wasteful. They all work mid-session.
 | Command | What it does |
 | --- | --- |
 | `/help`, `/commands` | Show help, list slash commands. |
+| `/tasks`, `/sidebar`, `/panel` | Toggle the right-side live Task Bar (`Ctrl+B` shortcut; supports `on`, `off`, `clear`). |
 | `/tools` | List the tools the model can currently call. |
 | `/switch`, `/free` | Change provider/model now (and persist to `~/.radsim/.env`). `/free` jumps to the cheapest OpenRouter model. |
 | `/login`, `/logout` | Save or remove provider credentials. |
@@ -366,7 +406,7 @@ that typing them as a prompt would be wasteful. They all work mid-session.
 
 ## Tools, explained simply
 
-The model gets 72 tools by default, grouped by what they let it do:
+The model gets 77 tools by default (deterministically routed by capability group in CLI sessions to keep prompt tokens lean), grouped by what they let it do:
 
 - **Look at your code.** `read_file`, `list_directory`, `glob_files`,
   `grep_search`, `repo_map`, plus symbol-level helpers like `find_definition`
@@ -403,6 +443,12 @@ The model gets 72 tools by default, grouped by what they let it do:
 
 - **Heavier operations.** `run_docker`, `database_query`, `generate_tests`,
   `refactor_code`, `deploy`. All confirm.
+
+- **RunPod GPUs.** `runpod_list_gpus`, `runpod_list_pods`,
+  `runpod_create_pod`, `runpod_manage_pod`, `runpod_exec` for browsing GPU
+  pricing, launching vLLM pods for local models, managing pod lifecycles, and
+  running GPU jobs over SSH. Reads are free; pod creation, lifecycle changes,
+  and remote execution confirm.
 
 - **Add reviewed extensions.** `/evolve extensions on` enables the extension
   capability after a typed warning. Approved extensions can register tools,

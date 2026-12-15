@@ -370,3 +370,23 @@ class TestGhosttyBannerDesign:
         compact = render_compact_gradient_wordmark()
         assert "RADSIM" in compact
 
+    def test_banner_builds_kitty_graphics_emblem_sequence_for_ghostty(self, monkeypatch):
+        from radsim import banner
+
+        assert banner._EMBLEM_PNG_PATH.is_file()
+
+        seq = banner._build_kitty_graphics_sequence(b"\x89PNG\r\n\x1a\nfake", rows=6)
+        assert seq.startswith("\x1b_Ga=T,f=100,r=6,C=1,q=2,m=0;")
+        assert seq.endswith("\x1b\\")
+
+        monkeypatch.setattr(banner, "supports_color", lambda: True)
+        monkeypatch.setattr(banner.sys.stdout, "isatty", lambda: True)
+        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.delenv("STY", raising=False)
+        monkeypatch.setenv("TERM_PROGRAM", "ghostty")
+        assert banner.supports_kitty_graphics() is True
+
+        monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+        assert banner.supports_kitty_graphics() is False
+
+
