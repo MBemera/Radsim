@@ -1204,16 +1204,31 @@ class AgentToolHandlersMixin:
     COMPUTER_LEASE_SECONDS = 30 * 60
 
     def _handle_computer(self, tool_input):
-        """Run the computer tool with a session lease and the risky-act gate.
+        """Hand a screen task to the pinned computer-use model.
+
+        Screen control always runs on DeepSeek V4.1 Flash 1214
+        (radsim/computer/model.py), never on the main model, and there is
+        no setting to change that.
 
         * The first call asks once: may RadSim see and control the screen?
           The yes lasts COMPUTER_LEASE_SECONDS. This prompt is asked even in
           auto-confirm or direct mode, because the screen is the user's.
-        * A batch the guard flags (send, delete, pay, destructive command)
-          always asks again, with the reasons, before anything is sent.
-        * Blocked batches never run.
+        * Any step the guard flags (send, delete, pay, destructive command)
+          asks again, with the reasons, before it runs. Blocked steps never run.
         """
+        from .computer.model import COMPUTER_USE_MODEL_NAME, ComputerModelUnavailable, computer_use_client
+        from .live.agent import LiveAgent
+        from .live.intent import IntentStream
         from .tools import computer as computer_tool
+
+        task = str(tool_input.get("task") or "").strip()
+        if not task:
+            return {"success": False, "error": "Give the screen task in 'task'."}
+        try:
+            client = computer_use_client()
+        except ComputerModelUnavailable as error:
+            print_error(str(error))
+            return {"success": False, "error": str(error)}
 
         now = time.time()
         lease_until = getattr(self, "_computer_lease_until", 0.0)
@@ -1229,37 +1244,48 @@ class AgentToolHandlersMixin:
             self._computer_lease_until = now + self.COMPUTER_LEASE_SECONDS
 
         try:
-            review = computer_tool.review(tool_input)
-        except ValueError as error:
-            return {"success": False, "error": str(error)}
+            session = computer_tool.get_session()
+        except Exception as error:  # NoBackend and friends carry the fix in their text
+            return {"success": False, "error": f"Computer use is not available: {error}"}
 
-        if review.decision == "block":
-            message = "BLOCKED: " + "; ".join(review.reasons)
-            print_warning(message)
-            return {"success": False, "blocked": True, "error": message}
-
-        approved = False
-        if review.decision == "confirm":
-            steps = "; ".join(
-                str(action.get("action", "?")) for action in (tool_input.get("actions") or [])[:12]
-            )
-            reasons = "\n  ".join(review.reasons)
+        def approve(reasons, actions):
+            steps = "; ".join(str(action.get("action", "?")) for action in actions[:12])
             answer = ask_confirmation(
-                f"Computer use wants to do something with outside effects:\n  {reasons}\n  Steps: {steps}\nAllow it",
+                "Computer use wants to do something with outside effects:\n  "
+                + "\n  ".join(reasons)
+                + f"\n  Steps: {steps}\nAllow it",
                 offer_all=False,
             )
-            if answer != "yes":
-                print_warning("Computer action cancelled")
-                return {"success": False, "error": "STOPPED: User rejected this computer action. Do NOT retry; ask the user."}
-            approved = True
+            return answer == "yes"
 
-        result = computer_tool.computer(tool_input, approved=approved)
-        timings = result.get("timings", {})
-        if result.get("success"):
-            print_info(
-                f"computer: {len(result.get('steps', []))} action(s) in {timings.get('total_ms', '?')} ms"
-                + ("" if result.get("_image") else " (no new screenshot)")
-            )
+        count = {"actions": 0}
+
+        def on_event(kind, data):
+            if kind == "action" and data.get("state") != "running":
+                count["actions"] += 1
+
+        intent = IntentStream()
+        intent.push(task, final=True)
+        print_info(f"Screen task on {COMPUTER_USE_MODEL_NAME}: {task[:80]}")
+        live = LiveAgent(client, session, intent, approve=approve, on_event=on_event)
+        try:
+            result = live.run(wait_s=5)
+        except Exception as error:
+            print_error(f"computer: {error}")
+            return {"success": False, "error": f"Computer use failed on {COMPUTER_USE_MODEL_NAME}: {error}"}
+        summary = {
+            "success": bool(result.get("success")),
+            "model": COMPUTER_USE_MODEL_NAME,
+            "report": result.get("text") or "",
+            "actions": count["actions"],
+            "model_calls": len(result.get("turns") or []),
+        }
+        if result.get("stopped"):
+            summary["error"] = "STOPPED: the user took control or said no. Do NOT retry; ask the user."
+        elif not result.get("success"):
+            summary["error"] = result.get("error") or "The screen task did not finish."
+        if summary["success"]:
+            print_info(f"computer: done in {summary['model_calls']} model call(s), {summary['actions']} action(s)")
         else:
-            print_error(f"computer: {result.get('error', 'failed')}")
-        return result
+            print_error(f"computer: {summary.get('error')}")
+        return summary

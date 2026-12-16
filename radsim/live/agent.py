@@ -42,12 +42,10 @@ FINISH_WAIT_S = 30  # how long a held send waits for the user to finish speaking
 
 
 def computer_tool_definition():
-    from ..tools.definitions import TOOL_DEFINITIONS
+    """The low-level screen tool, given only to the pinned computer-use model."""
+    from ..tools.definitions import SCREEN_TOOL_DEFINITION
 
-    for tool in TOOL_DEFINITIONS:
-        if tool.get("name") == "computer":
-            return tool
-    raise RuntimeError("the computer tool is not defined")
+    return SCREEN_TOOL_DEFINITION
 
 
 class _StreamedCall:

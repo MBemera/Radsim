@@ -28,6 +28,75 @@ def _tool(
     }
 
 
+# The low-level screen tool. Only the pinned computer-use model gets it
+# (radsim/computer/model.py); the main model uses "computer" (a task) instead.
+SCREEN_TOOL_DEFINITION = _tool("computer",
+    "See and control the user's screen: move, click, drag, scroll, type and press keys, then get one screenshot back. "
+    "Send several actions in one call (for example click a field, type, press Enter) to save round trips. "
+    "Coordinates are pixels in the LAST screenshot you received; call with no actions (or action 'screenshot') first. "
+    "Faster and more exact for buttons, fields, checkboxes, tabs, links and menu items: give 'target' (the control's visible name, "
+    "e.g. 'Save' or 'Search field') instead of x and y; RadSim finds it on screen itself. If it is not found, use x and y. "
+    "The screenshot comes back only when the screen changed, after it stopped changing. Use 'zoom' to read small text. "
+    "Set confirm_reason whenever the batch sends, posts, buys, pays, deletes, or submits something, so the user can approve it. "
+    "If the result says STOPPED, the user took control: stop and ask them.",
+    {
+        "actions": {
+            "type": "array",
+            "description": "Actions to run in order.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "screenshot", "click", "double_click", "triple_click", "right_click", "middle_click",
+                            "move", "drag", "mouse_down", "mouse_up", "scroll", "type", "key", "wait", "cursor_position",
+                        ],
+                    },
+                    "x": {"type": "integer"},
+                    "y": {"type": "integer"},
+                    "target": {"type": "string", "description": "click/move by a control's visible name instead of x,y, e.g. 'Save button'"},
+                    "nth": {"type": "integer", "description": "with target: which match, counted from the top, when several controls share the name"},
+                    "to_x": {"type": "integer", "description": "drag end x"},
+                    "to_y": {"type": "integer", "description": "drag end y"},
+                    "text": {"type": "string", "description": "text for 'type'"},
+                    "keys": {"type": "string", "description": "key combo for 'key', e.g. 'ctrl+s', 'Return', 'alt+tab'"},
+                    "dx": {"type": "integer", "description": "scroll right (+) or left (-) in wheel clicks"},
+                    "dy": {"type": "integer", "description": "scroll down (+) or up (-) in wheel clicks"},
+                    "ms": {"type": "integer", "description": "milliseconds for 'wait'"},
+                    "button": {"type": "string", "enum": ["left", "middle", "right"]},
+                },
+                "required": ["action"],
+            },
+        },
+        "mode": {
+            "type": "string",
+            "enum": ["default", "fast"],
+            "description": "default: 1280px PNG, waits a little longer for slow apps. fast: 1024px, shorter waits.",
+        },
+        "screenshot": {
+            "type": "string",
+            "enum": ["auto", "always", "never"],
+            "description": "auto (default): attach only if the screen changed since you last saw it.",
+        },
+        "zoom": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "[x1, y1, x2, y2] in screenshot coordinates: return that region at full resolution instead.",
+        },
+        "settle": {
+            "type": "string",
+            "enum": ["auto", "none", "always"],
+            "description": "auto (default): between actions, wait only while the screen is still changing.",
+        },
+        "confirm_reason": {
+            "type": "string",
+            "description": "Required for sends, posts, payments, purchases, deletions and form submissions: say what will happen.",
+        },
+    },
+    [])
+
+
 TOOL_DEFINITIONS = [
     # Browser Tools
     _tool("browser_open", "Visit a URL and capture content/screenshot (requires Playwright).",
@@ -253,70 +322,19 @@ TOOL_DEFINITIONS = [
         },
         []),
     _tool("computer",
-        "See and control the user's screen: move, click, drag, scroll, type and press keys, then get one screenshot back. "
-        "Send several actions in one call (for example click a field, type, press Enter) to save round trips. "
-        "Coordinates are pixels in the LAST screenshot you received; call with no actions (or action 'screenshot') first. "
-        "Faster and more exact for buttons, fields, checkboxes, tabs, links and menu items: give 'target' (the control's visible name, "
-        "e.g. 'Save' or 'Search field') instead of x and y; RadSim finds it on screen itself. If it is not found, use x and y. "
-        "The screenshot comes back only when the screen changed, after it stopped changing. Use 'zoom' to read small text. "
-        "Set confirm_reason whenever the batch sends, posts, buys, pays, deletes, or submits something, so the user can approve it. "
+        "Do a task on the user's screen: open apps, click, type, read what is shown. "
+        "Describe the whole task in plain words (what to open, what to do, what to report back). "
+        "Screen control always runs on one fixed model, DeepSeek V4.1 Flash 1214, not on you; "
+        "it sees the screen and acts, then returns what it did and saw. "
+        "Steps that send, post, pay, delete or submit still wait for the user's yes. "
         "If the result says STOPPED, the user took control: stop and ask them.",
         {
-            "actions": {
-                "type": "array",
-                "description": "Actions to run in order.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "action": {
-                            "type": "string",
-                            "enum": [
-                                "screenshot", "click", "double_click", "triple_click", "right_click", "middle_click",
-                                "move", "drag", "mouse_down", "mouse_up", "scroll", "type", "key", "wait", "cursor_position",
-                            ],
-                        },
-                        "x": {"type": "integer"},
-                        "y": {"type": "integer"},
-                        "target": {"type": "string", "description": "click/move by a control's visible name instead of x,y, e.g. 'Save button'"},
-                        "nth": {"type": "integer", "description": "with target: which match, counted from the top, when several controls share the name"},
-                        "to_x": {"type": "integer", "description": "drag end x"},
-                        "to_y": {"type": "integer", "description": "drag end y"},
-                        "text": {"type": "string", "description": "text for 'type'"},
-                        "keys": {"type": "string", "description": "key combo for 'key', e.g. 'ctrl+s', 'Return', 'alt+tab'"},
-                        "dx": {"type": "integer", "description": "scroll right (+) or left (-) in wheel clicks"},
-                        "dy": {"type": "integer", "description": "scroll down (+) or up (-) in wheel clicks"},
-                        "ms": {"type": "integer", "description": "milliseconds for 'wait'"},
-                        "button": {"type": "string", "enum": ["left", "middle", "right"]},
-                    },
-                    "required": ["action"],
-                },
-            },
-            "mode": {
+            "task": {
                 "type": "string",
-                "enum": ["default", "fast"],
-                "description": "default: 1280px PNG, waits a little longer for slow apps. fast: 1024px, shorter waits.",
-            },
-            "screenshot": {
-                "type": "string",
-                "enum": ["auto", "always", "never"],
-                "description": "auto (default): attach only if the screen changed since you last saw it.",
-            },
-            "zoom": {
-                "type": "array",
-                "items": {"type": "integer"},
-                "description": "[x1, y1, x2, y2] in screenshot coordinates: return that region at full resolution instead.",
-            },
-            "settle": {
-                "type": "string",
-                "enum": ["auto", "none", "always"],
-                "description": "auto (default): between actions, wait only while the screen is still changing.",
-            },
-            "confirm_reason": {
-                "type": "string",
-                "description": "Required for sends, posts, payments, purchases, deletions and form submissions: say what will happen.",
+                "description": "The screen task in plain words, e.g. 'Open Files, go to Downloads and sort by date, then tell me the newest file name'.",
             },
         },
-        []),
+        ["task"]),
     # Git Tools
     _tool("git_status", "Get git repository status (current branch, changed files).",
         {},

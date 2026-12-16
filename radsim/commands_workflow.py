@@ -1444,6 +1444,15 @@ class WorkflowCommandHandlersMixin:
             if not request:
                 return
 
+        from .computer.model import COMPUTER_USE_MODEL_NAME, ComputerModelUnavailable, computer_use_client
+
+        try:
+            client = computer_use_client()
+        except ComputerModelUnavailable as error:
+            print_error(str(error))
+            return
+        print_info(f"Screen control runs on {COMPUTER_USE_MODEL_NAME} (fixed).")
+
         lease_seconds = getattr(agent, "COMPUTER_LEASE_SECONDS", 30 * 60)
         if time_module.time() >= getattr(agent, "_computer_lease_until", 0.0):
             answer = ask_confirmation(
@@ -1486,7 +1495,7 @@ class WorkflowCommandHandlersMixin:
             elif kind == "turn":
                 print(f"  ({data.get('model_ms')} ms model, first action at {data.get('first_action_ms')} ms)")
 
-        live = LiveAgent(agent.client, session, intent, approve=approve, on_event=on_event)
+        live = LiveAgent(client, session, intent, approve=approve, on_event=on_event)
         try:
             result = live.run(wait_s=120)
         except KeyboardInterrupt:
