@@ -80,9 +80,9 @@ How to use it: `/live open the downloads folder and sort by date`, or `/live voi
 | Desktop | Path | Screen | Input | Tested here |
 |---|---|---|---|---|
 | Hyprland (Omarchy), Sway, river, Wayfire, labwc, niri | Native Wayland (`wayland.py`, `wire.py`) | wlr-screencopy with damage | virtual pointer and virtual keyboard (RadSim writes its own keymap) | Yes, on Sway headless (wlroots). Not on real Hyprland. |
-| GNOME, KDE, COSMIC and other Wayland desktops | Desktop portal (`portal.py`, `dbus_min.py`) | ScreenCast through PipeWire (read with GStreamer's `pipewiresrc`), or the Screenshot portal | RemoteDesktop portal (keysyms, absolute pointer) | Against a fake portal on a private D-Bus, and the real portal service up to the start of a screen cast. Not on a real GNOME or KDE. |
+| GNOME, KDE, COSMIC and other Wayland desktops | Desktop portal (`portal.py`, `dbus_min.py`) | ScreenCast through PipeWire (read with GStreamer's `pipewiresrc`), or the Screenshot portal | RemoteDesktop portal (keysyms, absolute pointer); text the layout lacks is pasted (the portal's clipboard, or `wl-copy` on KDE 5) | GNOME Shell 46 headless: yes, all checks. KDE Plasma 5.27 headless: input and typing yes; the screen picture did not come through in this sandbox. |
 | Xorg sessions, Xvfb | X11 (`x11.py`) | MIT-SHM | XTest | Yes, on Xvfb. |
-| macOS | Quartz (`macos.py`) | CoreGraphics | CGEvent | No (needs a Mac). |
+| macOS | Quartz (`macos.py`) | CoreGraphics, polled by the live view; `screencapture` if that call is missing | CGEvent (Unicode text, so any layout) | Against a fake CoreGraphics built in C (`tests/fake_macos`). Not on a real Mac. |
 | Windows | Reserved (`windows.py`) | Plan: DXGI Desktop Duplication | Plan: SendInput | Not built. |
 
 The chooser (`backend.py`) tries them in that order at runtime. On a Wayland desktop it never drops to X11 by itself, because through Xwayland RadSim would see only X11 apps. If both Wayland paths fail it says why and names `RADSIM_COMPUTER_BACKEND=x11` as the explicit choice. RadSim adds no Python packages for any of this: the Wayland and D-Bus protocols are spoken in plain Python.
@@ -111,6 +111,30 @@ Medians in milliseconds on RadSim's side. Screen copy takes about 16 ms (the com
 |---|---|---|---|---|---|
 | Normal capture | 35 | 101 | 233 | 143 | 100% |
 | Live view on | 40 | 103 | 241 | 136 | 100% |
+
+### GNOME (GNOME Shell 46, headless, through the portal)
+
+- The quick benchmark in default mode passed every check on all four app setups. Fast mode passed every check on three, and 94.7% with the app that draws 150 ms late.
+- Fixes this needed, all in `portal.py`: wait for each input call's reply; paste text the keyboard layout lacks; tap Shift once and send the first pointer move twice at the start of a session (GNOME lost the first click without this); let go of held keys on close; before a look, wait until the screen stream goes quiet (at least 1.5 times the gap between stream frames).
+- The portal's dialog has an "Allow Remote Interaction" switch that is off by default. Turn it on the first time, or RadSim can see but not act. After that, the restore token skips the dialog.
+
+### KDE (Plasma 5.27, KWin headless, through the portal)
+
+- Clicks, keys and shifted symbols reached the apps through the portal, with no lost first click or key.
+- KDE's portal has no clipboard part, and it silently drops any character that is not on the keyboard layout (é, €, 日本語). RadSim now pastes those with `wl-copy` and waits until the app has read the pasted text before it types the next part, so text comes out whole and in order. Four test strings, from plain ASCII to "Ünïcödé 日本語", all came out exact. If `wl-copy` (package `wl-clipboard`) is missing, RadSim stops and says so, instead of typing text with letters missing.
+- The screen picture did not come through here. KWin offered the stream, but GStreamer never connected to it in this sandbox, and KDE's Screenshot portal refused too. RadSim now stops with a clear message when the desktop gives control but no picture. This needs a real KDE machine to check.
+- Apps that run through Xwayland could not be tested here, because KWin's Xwayland crashed in this sandbox.
+
+### macOS (fake CoreGraphics)
+
+- The macOS backend now has what the live mode needs: a live view that polls the screen on its own thread, `close()` that lets go of held keys, and a front-window check through the window list (well under a millisecond against the fake library; the old AppleScript call started a new process before every click or key batch).
+- macOS 15 marks `CGDisplayCreateImage` as obsolete. If the call is missing or gives no picture, RadSim uses the `screencapture` tool and reads its BMP file itself, so Pillow is no longer needed.
+- `tests/test_computer_macos.py` (25 tests) builds a fake CoreGraphics in C with the same function names, so the real ctypes calls run: clicks with click counts, right click, pointer read back, Unicode typing (é, €, an emoji), Command shortcuts, scrolling, capture at Retina size (an 8x6 picture for a 4x3 point screen) with every object freed, the `screencapture` fallback, the front window, the password-manager block, the live view seeing a change, and a whole session click landing on the right point.
+- What only a real Mac can show: the Screen Recording and Accessibility prompts, real Retina scaling, how fast the polled live view is on a large screen, and whether macOS 15 still returns a picture from the old call.
+
+### The demo (Sway headless, scripted model)
+
+- A 30.7 second video of `/live` on a shopping-list app and a terminal, with a scripted test model (no real AI). In the first request, the first action ran 4.5 s before the spoken request ended, and the work was done about 1.1 s after the last word.
 
 ### The live loop (simulated model, 5 runs each)
 
@@ -153,6 +177,7 @@ What the numbers mean:
 
 ### Unit tests
 
+- `tests/test_computer_macos.py` (25): the macOS backend against a fake CoreGraphics (see above).
 - `tests/test_computer_use.py` (34) and `tests/test_computer_live.py` (21): the stream parser under random chunking, intent rules, the voice reader, ActionStream (runs early, holds Enter while you speak, blocks, asks, stops), the live agent (acts before the reply ends, falls back when a provider does not stream, keeps one screenshot, waits for the end of speech), Wayland wire encoding, the keymap, Hyprland IPC with a fake socket, the backend chooser, D-Bus encoding, and the portal backend against a fake portal on a private bus. One opt-in test runs on a real wlroots compositor (`RADSIM_TEST_WAYLAND=1`). All pass.
 - Full suite in this sandbox: 234 failed before the help fixture for `/live` was added, 233 after, the same 233 as main (packages from `pyproject.toml` are not installed here). No new failures.
 
@@ -180,9 +205,10 @@ python -m benchmarks.computer_use.live_bench --backend wayland --trials 5 --live
 ## 7. Limits and what is not tested
 
 - **Real Hyprland on Omarchy:** not run. The protocols are the same as Sway's, but Hyprland's own screencopy damage handling and its permission prompts need your machine. RadSim keeps one confirm capture in case Hyprland reports damage differently.
-- **GNOME and KDE:** not run. In this sandbox the portal service ran, and RadSim's D-Bus client created the session and chose the screen, but the screen cast could not start here because there is no GPU. Input through RemoteDesktop was tested only against a fake portal.
+- **GNOME:** run headless (GNOME Shell 46), not on a real screen with a GPU.
+- **KDE:** run headless (Plasma 5.27). Input and typing work; the screen picture and Xwayland apps need a real KDE machine. Plasma 6 not tried.
 - **HiDPI:** the coordinate scaling is in place but has not run on a scaled screen.
-- **macOS:** written, not run. **Windows:** planned, not built.
+- **macOS:** tested against a fake CoreGraphics only. The polled live view is slower than the Linux damage events; ScreenCaptureKit would fix that but needs Objective-C blocks, so it would need PyObjC or a small Swift helper. **Windows:** planned, not built.
 - **Voice:** RadSim reads any speech-to-text program's output. Which program to use is your choice; none is installed by RadSim.
 - **Real models:** the live numbers use a scripted model. With a real model, the order of fields in the tool call matters: the live prompt asks for `mode` and `confirm_reason` before `actions`.
 
@@ -191,7 +217,8 @@ python -m benchmarks.computer_use.live_bench --backend wayland --trials 5 --live
 1. Run `/live` on your Omarchy machine, with any model you use in RadSim, and tell me what it gets wrong.
 2. Decide on the Hyprland stop key bind (above), and whether to allow RadSim in Hyprland's permission system if you use it.
 3. Pick a speech-to-text program for `/live voice` (for example a whisper.cpp stream script), if you want voice.
-4. Say whether you want the GNOME and KDE path tested next on a real machine, or macOS.
+4. On KDE, install `wl-clipboard` and run the benchmark with `--backend portal`; tell me if the screen picture comes through.
+5. On a Mac, allow Screen Recording and Accessibility for your terminal, then run `python -m benchmarks.computer_use.bench --backend macos --live --quick`.
 
 ## 9. Sources
 

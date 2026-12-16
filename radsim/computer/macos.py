@@ -8,18 +8,29 @@ Needs two macOS permissions for the terminal that runs RadSim:
 Screen Recording (to see) and Accessibility (to act). Skydive needs the
 same two.
 
-Status: written to Apple's documented C APIs but not yet run on a Mac
-in RadSim's test runs (the sandbox is Linux). Run
+Live mode: macOS has no "tell me what changed" stream that plain ctypes
+can use (ScreenCaptureKit needs Objective-C blocks), so the live view
+polls CGDisplayCreateImage on its own thread. The image leaves out the
+pointer, so a moving pointer is never taken for a change.
+
+macOS 15 marks CGDisplayCreateImage as obsolete. If the call is missing
+or gives no image, RadSim falls back to the screencapture tool, which is
+slower (about 0.2 s a look) but needs nothing extra installed.
+
+Status: written to Apple's documented C APIs and tested against a fake
+CoreGraphics in tests/test_computer_macos.py, but not yet run on a real
+Mac (the sandbox is Linux). Run
 `python -m benchmarks.computer_use.bench --backend macos --live` on a
 Mac to check it.
 """
 
 import ctypes
 import ctypes.util
+import io
 import shutil
+import struct
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 from .frames import Frame
@@ -32,6 +43,10 @@ EVENT = {
 }
 K_CG_MOUSE_EVENT_CLICK_STATE = 1
 K_CG_SCROLL_UNIT_LINE = 1
+K_CG_WINDOW_LIST_ON_SCREEN_ONLY = 1
+K_CG_WINDOW_LIST_EXCLUDE_DESKTOP = 16
+K_CF_NUMBER_INT_TYPE = 9
+K_CF_STRING_ENCODING_UTF8 = 0x08000100
 FLAGS = {"Shift_L": 0x00020000, "Control_L": 0x00040000, "Alt_L": 0x00080000, "Super_L": 0x00100000}
 
 # Virtual key codes (Carbon kVK_*) for named keys.
@@ -70,7 +85,9 @@ class MacBackend:
         # session scales model coordinates to points.
         self.width = int(self._cg.CGDisplayPixelsWide(self._display))
         self.height = int(self._cg.CGDisplayPixelsHigh(self._display))
-        self._use_screencapture = False
+        # Newer macOS SDKs drop CGDisplayCreateImage; use the tool then.
+        self._use_screencapture = not self._has_display_image
+        self._closed = False
 
     def _declare(self):
         cg, cf = self._cg, self._cf
@@ -97,8 +114,10 @@ class MacBackend:
         cg.CGEventCreateScrollWheelEvent2.argtypes = [
             ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
         ]
-        cg.CGDisplayCreateImage.restype = ctypes.c_void_p
-        cg.CGDisplayCreateImage.argtypes = [ctypes.c_uint32]
+        self._has_display_image = hasattr(cg, "CGDisplayCreateImage")
+        if self._has_display_image:
+            cg.CGDisplayCreateImage.restype = ctypes.c_void_p
+            cg.CGDisplayCreateImage.argtypes = [ctypes.c_uint32]
         for name in ("CGImageGetWidth", "CGImageGetHeight", "CGImageGetBytesPerRow", "CGImageGetBitsPerPixel"):
             getattr(cg, name).restype = ctypes.c_size_t
             getattr(cg, name).argtypes = [ctypes.c_void_p]
@@ -111,6 +130,28 @@ class MacBackend:
         cf.CFDataGetLength.restype = ctypes.c_long
         cf.CFDataGetLength.argtypes = [ctypes.c_void_p]
         cf.CFRelease.argtypes = [ctypes.c_void_p]
+        # Front window, for the guard (fast; osascript is the fallback).
+        self._has_window_list = hasattr(cg, "CGWindowListCopyWindowInfo")
+        if self._has_window_list:
+            cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+            cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+            cf.CFArrayGetCount.restype = ctypes.c_long
+            cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+            cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+            cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+            cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+            cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            cf.CFNumberGetValue.restype = ctypes.c_bool
+            cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+            cf.CFStringGetCString.restype = ctypes.c_bool
+            cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+            try:
+                self._keys = {
+                    name: ctypes.c_void_p.in_dll(cg, name).value
+                    for name in ("kCGWindowLayer", "kCGWindowOwnerName", "kCGWindowName")
+                }
+            except ValueError:
+                self._has_window_list = False
 
     # -- input -------------------------------------------------------------
 
@@ -200,7 +241,19 @@ class MacBackend:
         )
 
     def active_window_title(self):
-        """Front app name via System Events (slow, only used by the guard)."""
+        """Front window as 'title - app', for the guard.
+
+        Reads the window list (well under a millisecond). Window titles
+        need the Screen Recording permission; without it only the app
+        name comes back, which the guard can still match.
+        """
+        if self._has_window_list:
+            try:
+                title = self._front_window_title()
+            except (OSError, ValueError):
+                title = None
+            if title is not None:
+                return title
         try:
             completed = subprocess.run(
                 ["osascript", "-e", 'tell application "System Events" to get name of first application process whose frontmost is true'],
@@ -210,9 +263,45 @@ class MacBackend:
         except (OSError, subprocess.TimeoutExpired):
             return ""
 
+    def _front_window_title(self):
+        windows = self._cg.CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_ON_SCREEN_ONLY | K_CG_WINDOW_LIST_EXCLUDE_DESKTOP, 0)
+        if not windows:
+            return None
+        try:
+            for index in range(self._cf.CFArrayGetCount(windows)):
+                info = self._cf.CFArrayGetValueAtIndex(windows, index)
+                layer = ctypes.c_int(0)
+                number = self._cf.CFDictionaryGetValue(info, self._keys["kCGWindowLayer"])
+                if number and self._cf.CFNumberGetValue(number, K_CF_NUMBER_INT_TYPE, ctypes.byref(layer)) and layer.value != 0:
+                    continue  # menu bar, Dock, overlays
+                owner = self._cf_text(self._cf.CFDictionaryGetValue(info, self._keys["kCGWindowOwnerName"]))
+                name = self._cf_text(self._cf.CFDictionaryGetValue(info, self._keys["kCGWindowName"]))
+                if not owner:
+                    continue
+                return f"{name} - {owner}" if name else owner
+            return ""
+        finally:
+            self._cf.CFRelease(windows)
+
+    def _cf_text(self, value):
+        if not value:
+            return ""
+        buffer = ctypes.create_string_buffer(1024)
+        if not self._cf.CFStringGetCString(value, buffer, len(buffer), K_CF_STRING_ENCODING_UTF8):
+            return ""
+        return buffer.value.decode("utf-8", "replace")
+
     # -- capture ---------------------------------------------------------------
 
-    def capture(self):
+    capture_has_cursor = False  # CGDisplayCreateImage leaves the pointer out
+    live_pointer = True  # pointer() reads the real pointer
+    watch_by_damage = False  # the live view polls
+
+    def capture(self, wait_for_damage=False, timeout=2.0):
+        if wait_for_damage:
+            raise ValueError("The macOS backend has no damage events; the live view polls")
+        if self._closed:
+            raise RuntimeError("The macOS backend is closed")
         if not self._use_screencapture:
             image = self._cg.CGDisplayCreateImage(self._display)
             if image:
@@ -223,6 +312,24 @@ class MacBackend:
             # Newer macOS can refuse the old call; fall back for good.
             self._use_screencapture = True
         return self._capture_with_tool()
+
+    def open_watcher(self):
+        """The live view's handle. CoreGraphics capture is safe from a
+        second thread, so the watcher shares this backend."""
+        return _MacWatcher(self)
+
+    def close(self):
+        """Let go of any key or button RadSim may still hold, then stop."""
+        if self._closed:
+            return
+        for name in ("Shift_L", "Control_L", "Alt_L", "Super_L"):
+            if self.keys_down([name]):
+                try:
+                    event = self._cg.CGEventCreateKeyboardEvent(None, VK[name], False)
+                    self._post(event)
+                except OSError:
+                    pass
+        self._closed = True
 
     def _frame_from_cgimage(self, image):
         width = self._cg.CGImageGetWidth(image)
@@ -240,13 +347,68 @@ class MacBackend:
     def _capture_with_tool(self):
         if not shutil.which("screencapture"):
             raise RuntimeError("No way to capture the screen on this Mac")
-        try:
-            from PIL import Image
-        except ImportError as error:
-            raise RuntimeError("Install Pillow for the screencapture fallback: pip install pillow") from error
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "shot.bmp"
             subprocess.run(["screencapture", "-x", "-t", "bmp", str(path)], check=True, timeout=10)
-            with Image.open(path) as picture:
-                picture = picture.convert("RGBX")
-                return Frame(picture.width, picture.height, picture.tobytes(), picture.width * 4, "RGBX")
+            data = path.read_bytes()
+        frame = read_bmp(data)
+        if frame is not None:
+            return frame
+        try:
+            from PIL import Image
+        except ImportError as error:
+            raise RuntimeError("This screenshot format needs Pillow: pip install pillow") from error
+        with Image.open(io.BytesIO(data)) as picture:
+            picture = picture.convert("RGBX")
+            return Frame(picture.width, picture.height, picture.tobytes(), picture.width * 4, "RGBX")
+
+
+class _MacWatcher:
+    """The live view's handle on macOS: takes pictures, never acts."""
+
+    name = "macos"
+    live_pointer = True
+
+    def __init__(self, backend):
+        self.backend = backend
+        self.width, self.height = backend.width, backend.height
+
+    def capture(self, wait_for_damage=False, timeout=2.0):
+        return self.backend.capture(wait_for_damage, timeout)
+
+    def close(self):
+        pass
+
+
+def read_bmp(data):
+    """A 32-bit BMP (what screencapture writes) as a Frame, without Pillow.
+
+    Returns None for any other kind, so the caller can try Pillow.
+    """
+    if len(data) < 54 or data[:2] != b"BM":
+        return None
+    offset, header = struct.unpack_from("<II", data, 10)
+    width, height, _, bits, compression = struct.unpack_from("<iiHHI", data, 18)
+    if bits != 32 or width <= 0 or height == 0:
+        return None
+    if compression == 3 or compression == 6:  # BI_BITFIELDS / BI_ALPHABITFIELDS
+        # Masks follow a 40-byte header, or sit inside a V4/V5 header.
+        red, green, blue = struct.unpack_from("<III", data, 14 + 40)
+        if (red, green, blue) == (0x00FF0000, 0x0000FF00, 0x000000FF):
+            pixel_format = "BGRX"
+        elif (red, green, blue) == (0x000000FF, 0x0000FF00, 0x00FF0000):
+            pixel_format = "RGBX"
+        else:
+            return None
+    elif compression == 0:
+        pixel_format = "BGRX"
+    else:
+        return None
+    rows = abs(height)
+    stride = width * 4
+    pixels = data[offset:offset + stride * rows]
+    if len(pixels) != stride * rows:
+        return None
+    if height > 0:  # stored bottom row first
+        pixels = b"".join(pixels[row * stride:(row + 1) * stride] for row in range(rows - 1, -1, -1))
+    return Frame(width, rows, pixels, stride, pixel_format)
