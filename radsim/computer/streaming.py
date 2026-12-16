@@ -29,7 +29,9 @@ RUNNING, HELD, BLOCKED, STOPPED, STALE, FAILED = "running", "held", "blocked", "
 def submits(action):
     """Would this action send or submit something (Enter, a typed newline)?"""
     if action.type == "key":
-        return bool(SUBMIT_KEYS & set(action.keys))
+        # Super+Return is a desktop shortcut (it opens a terminal on Omarchy,
+        # Hyprland and Sway), not Enter in an app, so it never sends anything.
+        return bool(SUBMIT_KEYS & set(action.keys)) and "Super_L" not in action.keys
     if action.type == "type":
         return "\n" in action.text
     return False

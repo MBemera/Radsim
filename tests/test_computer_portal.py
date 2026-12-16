@@ -219,3 +219,16 @@ def test_quiet_window_is_never_shorter_than_the_stream_gap():
     assert session._still_ms(MODES["fast"]) == MODES["fast"]["still_ms"]
     session.backend = SimpleNamespace()
     assert session._still_ms(MODES["default"]) == MODES["default"]["still_ms"]
+
+
+def test_enter_waits_for_the_user_but_desktop_shortcuts_do_not():
+    from radsim.computer.actions import parse_actions
+    from radsim.computer.streaming import submits
+
+    def key(keys):
+        return parse_actions([{"action": "key", "keys": keys}])[0]
+
+    assert submits(key("Return"))
+    assert submits(key("ctrl+Return"))  # sends in many chat apps
+    assert not submits(key("super+Return"))  # opens a terminal on Omarchy and Sway
+    assert submits(parse_actions([{"action": "type", "text": "hi\n"}])[0])
