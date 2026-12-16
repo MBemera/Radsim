@@ -256,6 +256,8 @@ TOOL_DEFINITIONS = [
         "See and control the user's screen: move, click, drag, scroll, type and press keys, then get one screenshot back. "
         "Send several actions in one call (for example click a field, type, press Enter) to save round trips. "
         "Coordinates are pixels in the LAST screenshot you received; call with no actions (or action 'screenshot') first. "
+        "Faster and more exact for buttons, fields, checkboxes, tabs, links and menu items: give 'target' (the control's visible name, "
+        "e.g. 'Save' or 'Search field') instead of x and y; RadSim finds it on screen itself. If it is not found, use x and y. "
         "The screenshot comes back only when the screen changed, after it stopped changing. Use 'zoom' to read small text. "
         "Set confirm_reason whenever the batch sends, posts, buys, pays, deletes, or submits something, so the user can approve it. "
         "If the result says STOPPED, the user took control: stop and ask them.",
@@ -275,6 +277,8 @@ TOOL_DEFINITIONS = [
                         },
                         "x": {"type": "integer"},
                         "y": {"type": "integer"},
+                        "target": {"type": "string", "description": "click/move by a control's visible name instead of x,y, e.g. 'Save button'"},
+                        "nth": {"type": "integer", "description": "with target: which match, counted from the top, when several controls share the name"},
                         "to_x": {"type": "integer", "description": "drag end x"},
                         "to_y": {"type": "integer", "description": "drag end y"},
                         "text": {"type": "string", "description": "text for 'type'"},

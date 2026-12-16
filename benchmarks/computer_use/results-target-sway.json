@@ -1,0 +1,41 @@
+{
+  "compositor": "sway",
+  "trials": 60,
+  "hits": 60,
+  "accuracy": 1.0,
+  "xy_hits": 60,
+  "misses": [],
+  "tree_nodes": 67,
+  "tree_walk_ms": {
+    "median": 20.5,
+    "p95": 30.2,
+    "n": 60
+  },
+  "latency_ms": {
+    "find_cold": {
+      "median": 22.2,
+      "p95": 32.0,
+      "n": 60
+    },
+    "find_cached": {
+      "median": 1.0,
+      "p95": 1.3,
+      "n": 60
+    },
+    "call_target": {
+      "median": 58.3,
+      "p95": 68.4,
+      "n": 60
+    },
+    "look": {
+      "median": 43.8,
+      "p95": 56.6,
+      "n": 60
+    },
+    "call_xy": {
+      "median": 21.2,
+      "p95": 22.6,
+      "n": 60
+    }
+  }
+}

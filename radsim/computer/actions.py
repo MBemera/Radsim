@@ -55,6 +55,10 @@ for _n in range(1, 25):
 
 MODIFIER_KEYS = {"Control_L", "Shift_L", "Alt_L", "Super_L"}
 
+# Actions that may name a control ("target") instead of giving x and y.
+TARGET_ACTIONS = {"click", "double_click", "triple_click", "right_click", "middle_click", "move"}
+MAX_TARGET_CHARS = 200
+
 
 class ActionError(ValueError):
     """An action the model sent cannot be run."""
@@ -73,6 +77,12 @@ class Action:
     dy: int = 0
     ms: int = 0
     button: int = 1
+    target: str = ""  # a control's name, found through the accessibility tree
+    role: str = ""
+    nth: int | None = None
+    screen: tuple | None = None  # set when a target is resolved (screen point)
+    found: str = ""  # what the target matched
+    find_ms: float = 0.0
 
     def describe(self):
         """Short human text for prompts and logs (typed text is not shown)."""
@@ -84,6 +94,8 @@ class Action:
             return f"drag ({self.x},{self.y}) to ({self.to_x},{self.to_y})"
         if self.type == "scroll":
             return f"scroll dx={self.dx} dy={self.dy} at ({self.x},{self.y})"
+        if self.target:
+            return f"{self.type} on {self.target!r}"
         if self.type in POINTER_ACTIONS:
             return f"{self.type} at ({self.x},{self.y})"
         if self.type == "wait":
@@ -133,7 +145,22 @@ def parse_actions(raw_actions):
         if kind not in ACTION_TYPES:
             raise ActionError(f"Action {index}: unknown action {kind!r}. Use one of: {', '.join(ACTION_TYPES)}")
         action = Action(type=kind)
-        if kind in POINTER_ACTIONS:
+        target = raw.get("target")
+        if target is not None:
+            if kind not in TARGET_ACTIONS:
+                raise ActionError(f"Action {index} ({kind}) cannot use target; give x and y")
+            if not isinstance(target, str) or not target.strip() or len(target) > MAX_TARGET_CHARS:
+                raise ActionError(f"Action {index}: target must be a control's name, e.g. 'Save button'")
+            if "x" in raw or "y" in raw:
+                raise ActionError(f"Action {index}: give target or x and y, not both")
+            action.target = target.strip()
+            role = raw.get("role", "")
+            action.role = role if isinstance(role, str) else ""
+            if raw.get("nth") is not None:
+                action.nth = _int(raw["nth"], "nth")
+                if action.nth < 1:
+                    raise ActionError(f"Action {index}: nth counts from 1 (the top match)")
+        elif kind in POINTER_ACTIONS:
             if "x" in raw or "y" in raw or kind not in ("mouse_down", "mouse_up", "scroll"):
                 if "x" not in raw or "y" not in raw:
                     raise ActionError(f"Action {index} ({kind}) needs x and y")

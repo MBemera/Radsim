@@ -284,6 +284,15 @@ class WaylandBackend:
                 self.conn.send(self.vpointer, "zwlr_virtual_pointer_v1", "axis_discrete", "uufi", _now_ms(), axis, 15.0 * steps, steps)
                 self._pointer_frame()
 
+    def layout_to_input(self, x, y):
+        """Compositor layout coordinates (what window positions use) to
+        this backend's pixels. Differs with scaling or a second monitor."""
+        layout = self.info.output_layout(self.output["name"])
+        if not layout:
+            return int(x), int(y)
+        ox, oy, lw, lh = layout
+        return round((x - ox) * self.width / lw), round((y - oy) * self.height / lh)
+
     def pointer(self):
         cursor = self.info.cursor()
         if cursor is None:

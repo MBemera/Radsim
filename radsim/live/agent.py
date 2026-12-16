@@ -32,6 +32,7 @@ The user may still be speaking. Their request can grow while you work, and you w
 - Do not send, post, buy, delete or submit until the request is final. RadSim pauses those actions anyway.
 - In every computer call, write "mode" and "confirm_reason" (when the batch sends, posts, pays, deletes or submits) BEFORE "actions". Each action runs the moment you finish writing it, so put the actions in order and write them without delay.
 - Put several actions in one call. Coordinates are pixels in the newest screenshot.
+- To click a labelled control (a button, menu item, link, check box or field), give "target" with its visible name instead of x and y, for example {"action": "click", "target": "Save"}. It is faster, needs no fresh screenshot, and does not miss if the window moved. Use x and y for things with no name, such as a spot in a picture or a canvas.
 - If a result says PAUSED, wait for the user. If it says STOPPED, stop and say so.
 - When the task is done, reply with one short sentence and no tool call.
 """

@@ -38,6 +38,12 @@ SEND_CONTEXTS = re.compile(
     re.IGNORECASE,
 )
 TERMINAL_CONTEXTS = re.compile(r"\b(terminal|konsole|alacritty|kitty|ghostty|wezterm|xterm|iterm|bash|zsh|fish|ssh)\b", re.IGNORECASE)
+# Click targets (by name) that send, pay, delete or submit.
+RISKY_TARGETS = re.compile(
+    r"\b(send|post|publish|tweet|reply all|submit|pay|buy|purchase|checkout|place order|order now|transfer|"
+    r"delete|remove|erase|discard|uninstall|format|wipe|confirm|sign)\b",
+    re.IGNORECASE,
+)
 # Windows the agent must not drive at all.
 NO_CONTROL_CONTEXTS = re.compile(r"\b(1password|bitwarden|keepass|keychain access|lastpass|dashlane)\b", re.IGNORECASE)
 
@@ -134,6 +140,8 @@ def review_actions(actions, window_title="", confirm_reason=""):
                     confirm.append(f"Enter after typing in '{title[:60]}' may send or submit")
         elif action.type in ("click", "double_click") and typed and SEND_CONTEXTS.search(title):
             confirm.append(f"Clicking after typing in '{title[:60]}' may send or submit")
+        if getattr(action, "target", None) and action.type != "move" and RISKY_TARGETS.search(action.target):
+            confirm.append(f"Clicking '{action.target[:60]}' may send, pay, delete or submit")
 
     if confirm_reason:
         confirm.insert(0, confirm_reason.strip()[:200])

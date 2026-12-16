@@ -13,6 +13,8 @@ RadSim now does the same things itself, with any model RadSim already supports (
 3. **It acts while the model writes.** RadSim reads the model's tool call as it streams and runs each action the moment it is complete.
 4. **The safety stops stay.** Nothing that sends or submits runs until you have finished speaking. Risky steps still wait for your yes. Your stop file, Escape or mouse movement stops it.
 
+**New (16 December): click by name.** The model can now say `{"action": "click", "target": "Save"}` instead of x and y. RadSim finds the control in the desktop's accessibility tree and clicks its center, with no extra model. In a test on Sway, 60 of 60 named clicks hit the right control, and finding a control took about 22 ms. See section 10, which also covers Jev and the other fast "first layer" models.
+
 Linux comes first. One runtime chooser picks the right path: the native Wayland backend (Hyprland on Omarchy, Sway and other wlroots desktops), the desktop portal (GNOME, KDE), or X11. macOS stays as a second path, and Windows has a reserved slot.
 
 Numbers from this sandbox, with a scripted stand-in model (450 ms to first token, 90 tokens a second):
@@ -197,6 +199,7 @@ python -m benchmarks.computer_use.live_bench --backend wayland --trials 5 --live
 | Your mouse wins | Stop file always; Escape on X11 and macOS; mouse movement where the desktop reports the pointer (X11, macOS, Hyprland). |
 | Starts on a partial request | Yes, but nothing that sends or submits (Enter, a typed newline, anything that needs a yes) runs until the request is final. |
 | Pauses before sends and deletes | Asks first for sends in mail, chat, bank or checkout windows, destructive terminal commands, secrets, and anything the model marks with `confirm_reason`. |
+| Named clicks | A click on a control named like Send, Pay, Delete, Submit or Place order waits for a yes, even if the model forgot `confirm_reason`. |
 | Refuses risky actions | Never types card numbers, never controls password managers, never presses session-ending chords. |
 | Limits | At most 5000 actions per session; 40 model calls per live run. |
 | Does not store video | Pictures are not saved. The audit log never records typed text. The portal's screenshot file is deleted at once. |
@@ -210,6 +213,7 @@ python -m benchmarks.computer_use.live_bench --backend wayland --trials 5 --live
 - **HiDPI:** the coordinate scaling is in place but has not run on a scaled screen.
 - **macOS:** tested against a fake CoreGraphics only. The polled live view is slower than the Linux damage events; ScreenCaptureKit would fix that but needs Objective-C blocks, so it would need PyObjC or a small Swift helper. **Windows:** planned, not built.
 - **Voice:** RadSim reads any speech-to-text program's output. Which program to use is your choice; none is installed by RadSim.
+- **Click by name:** tested on a GTK 3 app under Sway (native Wayland). Not yet tested on Hyprland, on Qt, Firefox, Chromium or Electron apps (Chromium and Electron turn their accessibility tree on only when asked), on large trees, or on GNOME and KDE Wayland, where RadSim cannot get window positions, so there it works only for Xwayland and X11 apps.
 - **Real models:** the live numbers use a scripted model. With a real model, the order of fields in the tool call matters: the live prompt asks for `mode` and `confirm_reason` before `actions`.
 
 ## 8. What needs you
@@ -219,6 +223,8 @@ python -m benchmarks.computer_use.live_bench --backend wayland --trials 5 --live
 3. Pick a speech-to-text program for `/live voice` (for example a whisper.cpp stream script), if you want voice.
 4. On KDE, install `wl-clipboard` and run the benchmark with `--backend portal`; tell me if the screen picture comes through.
 5. On a Mac, allow Screen Recording and Accessibility for your terminal, then run `python -m benchmarks.computer_use.bench --backend macos --live --quick`.
+
+6. Decide if you want a model to break ties between controls with the same name (section 10). It needs a download or a paid key, so I have not added one.
 
 ## 9. Sources
 
@@ -231,3 +237,60 @@ python -m benchmarks.computer_use.live_bench --backend wayland --trials 5 --live
 - Seen only as search-result headlines, not read in full: MacRumors (https://www.macrumors.com/2026/12/14/openai-skydive-real-time-mac-control/), SiliconANGLE (https://siliconangle.com/2026/12/14/openai-launches-skydive-a-faster-real-time-way-for-chatgpt-to-operate-a-mac/), TechSpot "20x" (https://www.techspot.com/news/114962-openai-skydive-chatgpt-operate-computer-but-time-20x.html), Neowin "10x" (https://www.neowin.net/news/openai-introduces-skydive-bringing-10x-faster-computer-use-to-chatgpt/).
 - OpenAI, acquisition of Software Applications Inc. (Sky): https://openai.com/index/openai-acquires-software-applications-incorporated/
 - Could not open: YouTube demos (for example https://www.youtube.com/watch?v=suIHOhNhgao) and X posts.
+- TypeSafe AI Jev on Cloudflare Workers AI: https://developers.cloudflare.com/ai/models/typesafe/jev/
+- Jev on Vercel AI Gateway: https://vercel.com/ai-gateway/models/typesafe-ai/jev
+- InfoQ, TypeSafe AI releases Jev: https://infoq.com/news/2026/10/typesafe-ai-jev-released
+- IEEE Spectrum on TypeSafe AI decision models: https://spectrum.ieee.org/typesafe-ai-hallucination-decision-models
+- Laya (open decision model, 421M): https://huggingface.co/convaiinnovations/laya
+- GoClick, lightweight element grounding: https://arxiv.org/abs/2604.23941 and https://huggingface.co/HongxinLi/GoClick-Base
+- Why Are GUI Agents Correct but Late? (GUI-Decisions): https://arxiv.org/abs/2607.28399
+- Cua Driver docs: https://cua.ai/docs/cua-driver/guide/getting-started/introduction
+
+## 10. A fast first layer (16 December)
+
+### The idea
+
+A big model is slow at the small step of "where exactly do I click". A small, fast first layer can do that step, and the big model keeps the plan. You asked about **Jev** for this.
+
+### What Jev is
+
+"Jev by types are ai" is **Jev by TypeSafe AI**, a hosted "System 1" decision model. It does not write text. It answers one question at a time: yes or no with a probability, a choice from up to 255 options, or a score. Image input is in beta. TypeSafe gives about 70 to 500 ms per answer. Input costs $0.042 per million tokens. It runs only as a hosted service (TypeSafe's API, Cloudflare Workers AI and AI Gateway as `typesafe/jev`, Vercel AI Gateway). There are no open weights, so it cannot run on your laptop. I could not see if Cloudflare's free tier covers it.
+
+### Other fast models for picking click targets
+
+| Model | Size | What it does | Published speed | Runs on your laptop? |
+|---|---|---|---|---|
+| Laya | 421M, Apache-2.0 | text decisions (like Jev's choice) | 33 to 40 ms on a T4 GPU; 193 to 464 ms on a CPU | yes, slowly; text only |
+| GoClick | 230M (Base), 0.8B (Large) | finds a named element in a screenshot | 38 ms (Base) on an L20 GPU; ScreenSpot-v2 75 to 81% | no CPU numbers published |
+| GUI-Decisions-2B | 2B | reads the next action from a screenshot | 93 ms on a workstation GPU | needs a GPU to be fast |
+| GUI-JEV, PixelOne | 35B mixture | full GUI agents | 0.4 to 1.7 s per step on data-centre GPUs | no |
+
+Your ThinkPad has no GPU, so every vision model here would take seconds per step on it, not milliseconds.
+
+### What I built instead: click by name, no model
+
+Most things a model clicks have a name: buttons, menu items, links, check boxes, fields. Linux already publishes these names and their positions through the accessibility bus (AT-SPI), the same one screen readers use. So the first layer needs no model at all:
+
+1. The model writes `"target": "Save"` (optionally `"role"` and `"nth"`).
+2. RadSim reads the accessibility tree over D-Bus with its own small client (`radsim/computer/a11y.py`), so nothing new is installed.
+3. It matches the name (exact first, then close spellings and role words like "the Save button"), and clicks the center of that control.
+4. On Hyprland and Sway it adds the window's position from the compositor. X11 and Xwayland apps give screen positions directly.
+5. If no control matches, nothing is clicked and the model gets the closest names with their screenshot positions. If two controls have the same name, it gets both and can give `nth`. A model (Jev, Laya) can plug in here later as a tie-breaker (`picker`).
+
+A named click also skips the "your screenshot is out of date" check, because the name is checked against the live tree, not an old picture.
+
+### Measured (Sway headless, GTK 3 test app, 60 trials)
+
+`python -m benchmarks.computer_use.target_bench --log app.log --trials 60` (results in `benchmarks/computer_use/results-target-sway.json`):
+
+| Step | Median | 95th percentile |
+|---|---|---|
+| Read the tree (67 nodes) and find the control | 22 ms | 32 ms |
+| Find again on the same screen (cached) | 1 ms | 1.3 ms |
+| Whole named click call | 58 ms | 68 ms |
+| A coordinate click needs a screenshot first | 44 ms | 57 ms |
+| ...then the click call | 21 ms | 23 ms |
+
+Accuracy: **60 of 60** named clicks hit the named control; 60 of 60 coordinate clicks also hit when aimed at the same point.
+
+On RadSim's side the two paths cost about the same (58 ms against 65 ms). The gain is on the model's side: it can click a named control without first looking at a new screenshot, which saves the picture upload and the model's time reading it, and the click still lands if the window moved. I could not measure the model-side saving here, because no real model key is used in this sandbox.

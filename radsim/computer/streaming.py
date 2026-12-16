@@ -103,6 +103,8 @@ class ActionStream:
             self._run_one(action)
         except guard_module.StopRequested as stop:
             return self._stop(STOPPED, [str(stop)], raw)
+        except ActionError as error:  # a named control was not found
+            return self._stop(FAILED, [str(error)], raw)
         return self.state
 
     def _run_one(self, action):
@@ -132,6 +134,11 @@ class ActionStream:
         session._do(action)
         dispatch_ms = (time.perf_counter() - start) * 1000
         step = {"action": action.describe(), "dispatch_ms": round(dispatch_ms, 2)}
+        if action.target:
+            step["found"] = action.found
+            step["find_ms"] = action.find_ms
+        if session.targets is not None and action.type != "move":
+            session.targets.forget()  # the screen may change now
         if action.type == "cursor_position":
             px, py = session.backend.pointer()
             step["position"] = list(session.scaler.to_image(px, py))

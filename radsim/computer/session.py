@@ -56,8 +56,9 @@ def _tiny_change(box):
 class ComputerSession:
     """Owns a backend, the last frame the model saw, and the safety state."""
 
-    def __init__(self, backend, audit_path=guard_module.AUDIT_FILE, stop_file=guard_module.STOP_FILE, max_actions=None):
+    def __init__(self, backend, audit_path=guard_module.AUDIT_FILE, stop_file=guard_module.STOP_FILE, max_actions=None, targets=None):
         self.backend = backend
+        self.targets = targets  # TargetFinder for click-by-name (made on first use)
         self.kill_switch = guard_module.KillSwitch(backend, stop_file=stop_file)
         self.budget = guard_module.ActionBudget(max_actions or guard_module.DEFAULT_MAX_ACTIONS_PER_SESSION)
         self.audit_path = audit_path
@@ -259,7 +260,37 @@ class ComputerSession:
     # -- acting ---------------------------------------------------------------
 
     def _point(self, action):
+        if action.target:
+            return self._resolve(action)
         x, y = self.scaler.to_screen(action.x, action.y)
+        return x, y
+
+    def _resolve(self, action):
+        """Find a named control on screen (see a11y.py). No model is asked."""
+        from .a11y import TargetError, TargetFinder
+
+        if self.targets is None:
+            self.targets = TargetFinder()
+        key = self.view.seq if self.view is not None else None
+        to_input = getattr(self.backend, "layout_to_input", None)
+        started = time.perf_counter()
+        try:
+            element = self.targets.find(action.target, action.role, action.nth, screen_key=key)
+        except TargetError as error:
+            seen = []
+            for candidate in error.candidates[:6]:
+                x, y = candidate.center()
+                if to_input is not None:
+                    x, y = to_input(x, y)
+                seen.append(f"{candidate.describe()} at {list(self.scaler.to_image(x, y))}")
+            hint = f" Close matches (screenshot coordinates): {'; '.join(seen)}." if seen else ""
+            raise ActionError(f"{error}.{hint} Nothing more was done.") from None
+        x, y = element.center()
+        if to_input is not None:
+            x, y = to_input(x, y)
+        action.screen = (x, y)
+        action.found = element.describe()
+        action.find_ms = round((time.perf_counter() - started) * 1000, 2)
         return x, y
 
     def _do(self, action):
@@ -388,6 +419,13 @@ class ComputerSession:
                 self._do(action)
                 dispatch_ms = (time.perf_counter() - start) * 1000
                 step = {"action": action.describe(), "dispatch_ms": round(dispatch_ms, 2)}
+                if action.target:
+                    step["found"] = action.found
+                    step["find_ms"] = action.find_ms
+                    if action.screen is not None:
+                        step["at"] = list(self.scaler.to_image(*action.screen))
+                if self.targets is not None and action.type != "move":
+                    self.targets.forget()  # the screen may change now
                 if action.type == "cursor_position":
                     px, py = self.backend.pointer()
                     step["position"] = list(self.scaler.to_image(px, py))
@@ -411,6 +449,9 @@ class ComputerSession:
         except guard_module.StopRequested as stop:
             guard_module.audit(dict(record, outcome="stopped", done=len(steps)), self.audit_path)
             return {"success": False, "stopped": True, "error": f"STOPPED: {stop}. Do not continue; ask the user.", "steps": steps}
+        except ActionError as error:  # a named control was not found mid-batch
+            guard_module.audit(dict(record, outcome="not found", done=len(steps)), self.audit_path)
+            return {"success": False, "error": str(error), "steps": steps}
 
         return self._finish_batch(actions, steps, mode, settle_policy, want_shot, zoom, record, t0, timings)
 
@@ -515,6 +556,8 @@ class ComputerSession:
 
     def close(self):
         self.stop_live_view()
+        if self.targets is not None:
+            self.targets.close()
         if self._encoder is not None:
             self._encoder.shutdown(wait=False)
         close = getattr(self.backend, "close", None)

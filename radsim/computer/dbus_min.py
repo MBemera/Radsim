@@ -230,6 +230,11 @@ def session_bus_address():
     if not address:
         runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         return f"{runtime}/bus"
+    return socket_path(address)
+
+
+def socket_path(address):
+    """The Unix socket in a D-Bus address like 'unix:path=/run/bus,guid=…'."""
     for part in address.split(";"):
         if part.startswith("unix:"):
             options = dict(item.split("=", 1) for item in part[5:].split(",") if "=" in item)
