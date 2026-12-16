@@ -394,13 +394,16 @@ Waybar (optional, shows the state in the bar):
 
 ### Your speech programs
 
-RadSim does not ship a speech model. Set these in `~/.radsim/.env` to
-programs you already have:
+The built-in speech engine is Moonshine v2 (section 14). Install it with
+`pip install moonshine-voice`; the first start downloads the English model
+once. These settings go in `~/.radsim/.env`:
 
-- `RADSIM_LIVE_VOICE_CMD`: a speech-to-text program on your microphone.
-  It prints one line per sentence. Lines may start with `partial:` (still
-  talking) or `final:` (sentence done); plain lines count as final. It
-  runs only while the mic is on.
+- `RADSIM_LIVE_VOICE_MODEL` (optional): `tiny`, `small` (default) or
+  `medium`.
+- `RADSIM_LIVE_VOICE_CMD` (optional): your own speech-to-text program in
+  place of Moonshine. It prints one line per sentence. Lines may start
+  with `partial:` (still talking) or `final:` (sentence done); plain lines
+  count as final. It runs only while the mic is on.
 - `RADSIM_LIVE_SCREEN_AUDIO_CMD` (optional): the same, on the screen's
   sound (for example a PipeWire monitor source), for captions and
   translation.
@@ -449,3 +452,90 @@ speech program were not tested.
   never blocks the next click or wakes watch mode.
 - Notes on GNOME use an X11 window through XWayland (GNOME has no layer
   shell). On macOS notes are not shown yet; RadSim says so in words.
+
+## 14. Speech to text: Moonshine v2 streaming (16 December)
+
+Choice: Moonshine v2, the "small" streaming model, run on the CPU on your
+own machine. MIT licence. No cloud, no key, no GPU.
+
+Why: it is the fastest open streaming model with good accuracy. It
+updates the words every 0.15 s while you talk, so `IntentStream` can hand
+DeepSeek the task before you stop. Published numbers (vendor, end of
+speech to final text):
+
+| Model | Apple M3 | Linux x86 | Word error rate |
+|---|---|---|---|
+| Moonshine v2 tiny | 50 ms | not given | 12.0% |
+| Moonshine v2 small (default) | 148 ms | 165 ms | 7.8% |
+| Moonshine v2 medium | 258 ms | 269 ms | 6.7% |
+| Whisper tiny (for comparison) | 289 ms | | |
+| Whisper large v3 | 11,286 ms | | |
+
+Other options checked:
+
+- NVIDIA Nemotron Speech Streaming 0.6B: 7.4% word error rate, about
+  221 ms median final in Pipecat's test. The CPU build is 0.67 GB and
+  slower. Licence is NVIDIA's own, not MIT.
+- Kyutai STT: needs a GPU.
+- Parakeet TDT: very accurate but does not stream.
+
+How it is wired (`radsim/live/voice.py`): the model loads once when the
+daemon starts and stays loaded. The hotkey only opens and closes the mic,
+so turning the mic on costs no model load. The name "RadSim" is a key
+term, so the model hears it well. `RADSIM_LIVE_VOICE_CMD` still wins if
+you set it.
+
+Timing it on your machine:
+
+    python benchmarks/computer_use/voice_latency.py --wav some.wav --models tiny,small,medium --runs 3
+    python benchmarks/computer_use/voice_latency.py --mic
+
+Not yet timed here: the package and model need a download, which waits on
+your yes.
+
+## 15. The "10x" is in the loop design (16 December)
+
+What makes Skydive 17x to 26x faster than older computer use (OpenAI's
+numbers) is not a faster model alone. It is the loop:
+
+- Old loop: take a screenshot, send it, wait for the whole answer, act,
+  take a new screenshot. "Every click paid a full
+  perception-inference-transport round trip."
+- Skydive: one long stream. The desktop goes in as live video, the voice
+  goes in as audio, and the model sees and acts in the same stream. It
+  can start before you finish talking.
+
+DeepSeek takes text and images only, so RadSim cannot copy the video and
+audio part. It can copy the rest:
+
+| Design rule | RadSim now |
+|---|---|
+| Start before the user stops talking | Built (`IntentStream`) |
+| Run each action as soon as it is written | Built (streamed tool input) |
+| Several actions per model call | Built (prompt asks for it) |
+| Watch the screen by events, not a timer | Built (watch mode) |
+| Send fewer image tokens | Partly (zoom crops on request; otherwise a full screenshot, longest side 1024 or 1280) |
+| Keep the connection open | Built (one client per daemon) |
+| Keep the model's prompt cache warm | Not built. See below. |
+| Warm the cache while the user talks | Not built |
+
+The cache gap: DeepSeek caches the start of each request on its own and
+reuses it when the next request starts the same way. RadSim's live loop
+rewrites old messages every turn (`_keep_newest_image` turns the last
+screenshot into text, and `_trim` drops the oldest exchange while
+watching). That changes the start of the request each time, so most of
+the prompt is likely read again from scratch on every call. OpenRouter
+also keeps a chat on one provider only while the first messages stay the
+same, and RadSim asks it to sort providers by speed, which may move the
+chat between providers.
+
+The fix to test: keep history append-only between clean-ups, drop old
+screenshots and old turns in one batch now and then (not every turn),
+pin one provider per session, send a crop of the changed area in place of a full screenshot where that is enough, and send `usage` cache numbers to the log
+so the gain shows. Waits on your yes before it is built.
+
+Sources: Latent Space AINews on Skydive; agentspulse.github.io Skydive
+tutorial; vibeleaderboard.ai Skydive article; beinsure.com; DeepSeek
+context caching guide (api-docs.deepseek.com/guides/kv_cache); OpenRouter
+prompt caching and sticky routing guide
+(openrouter.ai/blog/tutorials/prompt-caching-sticky-routing).

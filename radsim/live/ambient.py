@@ -290,6 +290,8 @@ class ScreenAudio:
 class Microphone:
     """Runs the user's speech-to-text program only while listening is on."""
 
+    name = "command"
+
     def __init__(self, command, on_line):
         self.command = command
         self.on_line = on_line
@@ -335,7 +337,12 @@ class AmbientSession:
         self.log = log
         self.clock = clock
         self.idle_off_s = idle_off_s
-        self.mic = Microphone(voice_cmd, self.hear) if voice_cmd else None
+        # voice_cmd: a command line, or a factory that takes the line handler
+        # and returns an engine with start() and stop() (see voice.py).
+        if callable(voice_cmd):
+            self.mic = voice_cmd(self.hear)
+        else:
+            self.mic = Microphone(voice_cmd, self.hear) if voice_cmd else None
         self.listening = False
         self.agent = None  # the LiveAgent running now
         self.intent = None
@@ -559,6 +566,9 @@ class AmbientSession:
         self.turn_off("closed")
         if self.screen_audio is not None:
             self.screen_audio.stop()
+        closer = getattr(self.mic, "close", None)
+        if closer is not None:
+            closer()
 
 
 # --- the control socket and status file ------------------------------------------------

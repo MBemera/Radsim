@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 from .ambient import STATE_DIR, send_command, write_status
@@ -89,9 +90,13 @@ def serve_main(start_on=True):
         print(message, file=sys.stderr, flush=True)
         return 1
 
-    voice_cmd = os.environ.get("RADSIM_LIVE_VOICE_CMD", "").strip()
-    if not voice_cmd:
-        return fail("Set RADSIM_LIVE_VOICE_CMD to your speech-to-text program first.")
+    from .voice import VoiceUnavailable, open_voice
+
+    names = [n.strip() for n in os.environ.get("RADSIM_LIVE_NAMES", "").split(",") if n.strip()]
+    try:
+        open_voice(lambda line: None, names=names)  # check there is an engine before going on
+    except VoiceUnavailable as error:
+        return fail(str(error))
     try:
         client = computer_use_client()
     except ComputerModelUnavailable as error:
@@ -104,7 +109,6 @@ def serve_main(start_on=True):
         session.start_live_view()
     except Exception as error:
         print(f"Live view is off ({error}).", flush=True)
-    names = [n.strip() for n in os.environ.get("RADSIM_LIVE_NAMES", "").split(",") if n.strip()]
     use_model = os.environ.get("RADSIM_LIVE_JUDGE_WITH_MODEL", "1") != "0"
     directed = DirectedFilter(**({"names": names} if names else {}), ask_model=model_judge(client) if use_model else None)
     screen_audio = ScreenAudio(os.environ.get("RADSIM_LIVE_SCREEN_AUDIO_CMD", "").strip() or None)
@@ -115,7 +119,15 @@ def serve_main(start_on=True):
     def log(text):
         print(time.strftime("%H:%M:%S"), text, flush=True)
 
-    ambient = AmbientSession(voice_cmd, make_agent, session, filter=directed, screen_audio=screen_audio, log=log)
+    ambient = AmbientSession(lambda on_line: open_voice(on_line, names=names), make_agent, session,
+                             filter=directed, screen_audio=screen_audio, log=log)
+    engine = ambient.mic
+    log(f"Speech to text: {getattr(engine, 'name', 'your program')} "
+        f"({getattr(engine, 'model', 'RADSIM_LIVE_VOICE_CMD')}).")
+    loader = getattr(engine, "load", None)
+    if loader is not None and not start_on:
+        # Load the model now, so the first press of the hotkey is quick.
+        threading.Thread(target=loader, name="radsim-voice-load", daemon=True).start()
     if start_on:
         ambient.turn_on()
     else:
