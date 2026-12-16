@@ -44,6 +44,7 @@ POINTER_SETTLE_S = 0.05
 BURST_GAP_MS = 150
 LOOK_QUIET_MS = 40  # a look waits this long after the last frame, if that frame is newer
 LOOK_QUIET_MAX_MS = 200  # frames closer than this belong to one burst of changes
+WL_COPY_SETTLE_S = 0.03
 TEXT_MIME_TYPES = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"]
 TOKEN_FILE = Path.home() / ".radsim" / "portal-restore-token"
 BUTTON_CODES = {1: 0x110, 2: 0x112, 3: 0x111}  # evdev BTN_LEFT, BTN_MIDDLE, BTN_RIGHT
@@ -87,6 +88,18 @@ def char_keysym(char):
     if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF:
         return code
     return 0x01000000 + code
+
+
+def _bytes_written(pid):
+    """Bytes a process has written so far, from /proc (None if unknown)."""
+    try:
+        with open(f"/proc/{pid}/io") as handle:
+            for line in handle:
+                if line.startswith("wchar:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 def _split_for_layout(text):
@@ -193,6 +206,7 @@ class PortalBackend:
         self.session = None
         self.stream = None
         self.reader = None
+        self.stream_error = None
         self.input_devices = bool(input_devices and self.has[REMOTE])
         self._last_pos = (0, 0)
         lookup = _keysym_lookup()
@@ -202,7 +216,17 @@ class PortalBackend:
         elif not self.has[SHOT]:
             raise PortalError("The desktop portal offers neither ScreenCast nor Screenshot.")
         if self.reader is None:
-            frame = self._screenshot()
+            try:
+                frame = self._screenshot()
+            except PortalError as error:
+                if self.stream_error is None:
+                    raise
+                self.close()
+                raise PortalError(
+                    "The desktop granted control but gave RadSim no picture of the screen. "
+                    f"Screen stream: {self.stream_error} Screenshot: {error} "
+                    "Check that PipeWire and WirePlumber are running, then try again."
+                ) from error
             self.width, self.height = frame.width, frame.height
 
     # -- portal plumbing ---------------------------------------------------------
@@ -226,6 +250,8 @@ class PortalBackend:
             raise PortalError(f"The desktop did not answer {member} (a permission dialog may be waiting on screen).")
         code, results = reply.body
         if code == 1:
+            if interface == SHOT:
+                raise PortalError("The desktop refused the screenshot (or its dialog was declined).")
             raise PortalError("You declined screen sharing or remote control in the desktop's dialog.")
         if code != 0:
             raise PortalError(f"the desktop portal refused {member}")
@@ -282,6 +308,16 @@ class PortalBackend:
             self.reader = _FrameReader(fd, node, self.width, self.height)
             try:
                 self.reader.latest(timeout=5.0)
+            except PortalError as error:
+                # Some desktops grant the stream but never send a picture
+                # (seen with KDE Plasma 5.27 in a headless session). Control
+                # still works, so fall back to the slower Screenshot portal
+                # for looks instead of failing the whole session.
+                self.reader.close()
+                self.reader = None
+                if not self.has[SHOT]:
+                    raise
+                self.stream_error = str(error)
             finally:
                 os.close(fd)
 
@@ -428,13 +464,70 @@ class PortalBackend:
     def type_text(self, text):
         self._need_input()
         for run, needs_paste in _split_for_layout(text):
-            if needs_paste and self.clipboard:
-                self._paste(run)
+            if needs_paste:
+                # Keysyms outside the keyboard layout are dropped by GNOME and
+                # KDE without an error, so such text must go in by paste.
+                if self.clipboard:
+                    self._paste(run)
+                elif not self._paste_wl(run):
+                    raise PortalError(
+                        f"Cannot type {run!r}: it is not on the keyboard layout, and this desktop gave "
+                        "RadSim no clipboard. Install wl-clipboard (wl-copy) so RadSim can paste it."
+                    )
                 continue
             for char in run:
                 sym = char_keysym(char)
                 self._key(sym, True)
                 self._key(sym, False)
+
+    def _paste_wl(self, text, timeout=1.5):
+        """Paste through wl-copy when the portal has no Clipboard (KDE Plasma 5).
+
+        wl-copy needs the compositor's data-control protocol, which KWin,
+        Hyprland and Sway have. Returns False when that path is not there.
+        The app reads a paste after Ctrl+V, at its own pace, so this waits
+        until wl-copy has handed the text over. Keys typed sooner would land
+        before the pasted text.
+        """
+        exe = shutil.which("wl-copy")
+        if not exe or not os.environ.get("WAYLAND_DISPLAY"):
+            return False
+        data = text.encode("utf-8")
+        self._stop_wl_copy()
+        try:
+            proc = subprocess.Popen([exe, "--foreground", "--type", "text/plain;charset=utf-8"],
+                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc.stdin.write(data)
+            proc.stdin.close()
+        except OSError:
+            return False
+        self._wl_copy = proc
+        time.sleep(WL_COPY_SETTLE_S)  # let it take the selection (and any clipboard manager read it)
+        if proc.poll() is not None:
+            return False
+        before = _bytes_written(proc.pid)
+        self.key_combo([self.keysym("Control_L"), char_keysym("v")])
+        if before is None:
+            time.sleep(0.1)
+            return True
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            now = _bytes_written(proc.pid)
+            if now is None or now - before >= len(data):
+                time.sleep(0.01)
+                return True
+            time.sleep(0.005)
+        raise PortalError("The app did not take the pasted text (nothing read the clipboard after Ctrl+V).")
+
+    def _stop_wl_copy(self):
+        proc = getattr(self, "_wl_copy", None)
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        self._wl_copy = None
 
     def _paste(self, text, timeout=1.5):
         """Put text on the clipboard through the portal and press Ctrl+V.
@@ -483,6 +576,7 @@ class PortalBackend:
     def close(self):
         if self.reader is not None:
             self.reader.close()
+        self._stop_wl_copy()
         if self.session and self._held:
             self.release_all()
         if self.session:

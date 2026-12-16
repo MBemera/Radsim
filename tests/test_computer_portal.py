@@ -67,6 +67,8 @@ def make_backend(bus=None, clipboard=False):
     backend._last_pos = (0, 0)
     backend.width, backend.height = 1920, 1080
     backend.reader = None
+    backend.stream_error = None
+    backend._wl_copy = None
     return backend
 
 
@@ -156,12 +158,38 @@ def test_text_outside_the_layout_is_pasted_through_the_clipboard():
     assert ord("a") in typed and ord("b") in typed and backend.keysym("Control_L") in typed
 
 
-def test_without_clipboard_text_is_typed_by_keysym():
+def test_without_any_clipboard_text_outside_the_layout_fails_loudly(monkeypatch):
+    # GNOME and KDE drop such keysyms without an error, so typing them would
+    # lose the text silently (seen on KDE Plasma 5.27).
+    monkeypatch.setattr(portal.shutil, "which", lambda name: None)
     bus = FakeBus()
     backend = make_backend(bus, clipboard=False)
-    backend.type_text("é")
-    assert "SetSelection" not in [member for member, _ in bus.calls]
-    assert (portal.char_keysym("é"), 1) in bus.keys()
+    with pytest.raises(portal.PortalError, match="wl-clipboard"):
+        backend.type_text("aé")
+    assert (portal.char_keysym("é"), 1) not in bus.keys()
+
+
+def test_without_portal_clipboard_wl_copy_pastes_and_waits_for_the_app(monkeypatch, tmp_path):
+    # KDE Plasma 5 has no Clipboard portal. wl-copy serves the text; typing
+    # goes on only once the app has read it, so the order stays right.
+    fake = tmp_path / "wl-copy"
+    fake.write_text("#!/bin/sh\nread -r x\nsleep 0.15\nprintf '\\342\\202\\254'\nsleep 5\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(portal.shutil, "which", lambda name: str(fake) if name == "wl-copy" else None)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-test")
+    monkeypatch.setattr(portal, "WL_COPY_SETTLE_S", 0)
+    bus = FakeBus()
+    backend = make_backend(bus, clipboard=False)
+    started = time.monotonic()
+    backend.type_text("a\u20acb")
+    elapsed = time.monotonic() - started
+    pressed = [sym for sym, down in bus.keys() if down]
+    ctrl = backend.keysym("Control_L")
+    assert pressed.index(ord("a")) < pressed.index(ctrl) < pressed.index(ord("b"))
+    assert elapsed >= 0.12
+    assert backend._wl_copy is not None
+    backend._stop_wl_copy()
+    assert backend._wl_copy is None
 
 
 class FakeReader:
