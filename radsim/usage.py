@@ -51,6 +51,7 @@ def _normalize_tokens(provider_usage: Any, provider: str | None) -> dict[str, in
     cache_read_tokens = _first_token_count(
         (prompt_details, "cached_tokens"),
         (provider_usage, "cache_read_input_tokens"),
+        (provider_usage, "prompt_cache_hit_tokens"),  # DeepSeek's own API
     )
     cache_write_tokens = _first_token_count(
         (prompt_details, "cache_write_tokens"),

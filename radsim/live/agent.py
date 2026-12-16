@@ -11,8 +11,17 @@ any model RadSim can talk to:
 2. Act while generating. The computer tool's JSON is parsed as it streams
    (stream_parser.py) and each action is run the moment it is complete
    (ActionStream), on a worker thread so reading the stream never waits.
-3. Keep the loop light. Only the newest screenshot stays in the history,
-   and the screen side (live view, early encode) is already watching.
+3. Keep the loop light. The screen side (live view, early encode) is
+   already watching, and only the part of the screen that changed is sent
+   (delta frames), the way a video stream sends changed blocks.
+4. Keep the model's prompt cache warm. The history only grows between
+   clean-ups, so each request starts with the same words as the one
+   before and the provider reads that part from its cache. Clean-ups come
+   in batches (every few screenshots), not on every step. The cache is
+   warmed while the user is still speaking, and one session key keeps
+   OpenRouter on the same host.
+5. Restart at once when the user changes what they said, if no action
+   has run yet in that step: the cached prefix makes the restart cheap.
 
 Safety does not get faster: every action goes through the guard, actions
 that send or submit wait until the user has finished, anything that
@@ -20,7 +29,10 @@ needs a yes pauses for approve(), and the stop file or Escape bind ends
 the run.
 """
 
+import os
+import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from .stream_parser import ToolInputStream
@@ -50,6 +62,12 @@ WATCH_IDLE_S = 8.0  # look anyway after this long, even with no change
 DEFAULT_WATCH_S = 15 * 60
 MAX_WATCH_S = 4 * 3600
 KEEP_EXCHANGES = 12  # model calls kept in the history while watching
+KEEP_IMAGES = 8  # screenshots kept in the history before a clean-up
+MAX_DELTAS = 6  # changed-part screenshots after a full one before the next full one
+MAX_RESTARTS = 2  # restarts in a row when the user changes what they said
+RESTART_WORDS = 2  # new words that are worth a restart
+BASE = 2  # history start: the screen when called, then the request
+REMOVED_IMAGE = {"type": "text", "text": "[older screenshot removed]"}
 
 
 def parse_duration(text, default=None):
@@ -137,7 +155,14 @@ class _StreamedCall:
 
 class LiveAgent:
     def __init__(self, client, session, intent, approve=None, on_event=None, max_turns=40, max_tokens=2048,
-                 heard=None, watch_s=None, clock=time.monotonic):
+                 heard=None, watch_s=None, clock=time.monotonic, delta=True, warm=None):
+        self.delta = delta  # send changed parts of the screen, not full screenshots
+        self.warm = os.environ.get("RADSIM_LIVE_WARM", "1") != "0" if warm is None else warm
+        self.warm_info = None
+        self.restarts = 0
+        self.sent_text = ""
+        if getattr(client, "session_key", "") is None:
+            client.session_key = f"radsim-live-{uuid.uuid4().hex}"
         self.heard = heard  # ScreenAudio: speech heard from the screen (videos, calls)
         self.watch_s = watch_s  # time limit once the model says WATCHING
         self.clock = clock
@@ -159,19 +184,99 @@ class LiveAgent:
     def _intent_block(self):
         text, final, version = self.intent.snapshot()
         self.sent_version = version
+        self.sent_text = text
         label = "The user's request" if final else "The user's request so far (they are still speaking)"
         return {"type": "text", "text": f"{label}: {text}"}
 
-    def _keep_newest_image(self):
-        newest = None
-        for message in self.messages:
+    def _images(self):
+        """(message index, block index, block) for each screenshot in the history."""
+        found = []
+        for mi, message in enumerate(self.messages):
             if message["role"] == "user" and isinstance(message["content"], list):
-                for index, block in enumerate(message["content"]):
+                for bi, block in enumerate(message["content"]):
                     if block.get("type") == "image":
-                        if newest is not None:
-                            m, i = newest
-                            m["content"][i] = {"type": "text", "text": "[older screenshot removed]"}
-                        newest = (message, index)
+                        found.append((mi, bi, block))
+        return found
+
+    def _tidy(self, trim=False):
+        """Clean the history up in one batch, only when it has grown too big.
+
+        Between clean-ups the history only grows, so every request starts
+        with the words of the one before and the model's prompt cache holds.
+        A clean-up keeps the newest full screenshot and the changed parts
+        after it, so the model can still put the screen together.
+        """
+        images = self._images()
+        keys = [i for i, (_, _, block) in enumerate(images) if not block.get("_delta")]
+        newest_key = keys[-1] if keys else None
+        if newest_key is None or len(images) - 1 - newest_key >= MAX_DELTAS:
+            self.session.force_keyframe = True
+        too_long = trim and len(self.messages) > BASE + 2 * KEEP_EXCHANGES
+        if len(images) <= KEEP_IMAGES and not too_long:
+            return False
+        cut = newest_key if newest_key is not None else len(images)
+        for mi, bi, _ in images[:cut]:
+            self.messages[mi]["content"][bi] = dict(REMOVED_IMAGE)
+        if too_long:
+            # Drop the oldest steps (a model reply and the results after it),
+            # except steps that hold a screenshot the model still needs.
+            target = BASE + KEEP_EXCHANGES
+            start = BASE
+            while len(self.messages) > target and start < len(self.messages) - 1:
+                if self.messages[start]["role"] != "assistant":
+                    start += 1
+                    continue
+                end = start + 1
+                while end < len(self.messages) and self.messages[end]["role"] == "user":
+                    end += 1
+                if end >= len(self.messages):
+                    break  # never drop the newest step
+                step = self.messages[start:end]
+                if any(isinstance(m["content"], list) and any(b.get("type") == "image" for b in m["content"]) for m in step):
+                    start = end
+                    continue
+                del self.messages[start:end]
+            # Updates to the request may have gone with the dropped steps.
+            request = self.messages[1]["content"]
+            if request and request[0].get("type") == "text" and request[0]["text"].startswith("The user's request"):
+                request[0] = self._intent_block()
+        self.on_event("tidy", {"images": len(self._images()), "messages": len(self.messages)})
+        return True
+
+    def _warm_up(self):
+        """Send the start of the history now, so the provider caches it."""
+        chat = getattr(self.client, "chat", None)
+        if chat is None:
+            return None
+        history = [dict(m, content=list(m["content"])) if isinstance(m["content"], list) else dict(m) for m in self.messages]
+
+        def go():
+            started = time.perf_counter()
+            try:
+                response = chat(history, LIVE_SYSTEM_PROMPT, self.tools, max_tokens=1)
+                usage = (response or {}).get("usage") or {}
+                self.warm_info = {"ms": round((time.perf_counter() - started) * 1000, 1),
+                                  "input_tokens": usage.get("input_tokens"), "cached_tokens": usage.get("cache_read_input_tokens")}
+            except Exception as error:  # a failed warm-up only costs the speed-up
+                self.warm_info = {"error": str(error)[:200]}
+
+        thread = threading.Thread(target=go, name="radsim-live-warm", daemon=True)
+        thread.start()
+        return thread
+
+    def _should_restart(self, calls):
+        """The user changed what they said, and nothing has run yet in this step."""
+        if self.restarts >= MAX_RESTARTS or any(call.fed for call in calls.values()):
+            return False
+        text, final, version = self.intent.snapshot()
+        if version == self.sent_version:
+            return False
+        old, new = self.sent_text.lower().split(), text.lower().split()
+        same = 0
+        while same < min(len(old), len(new)) and old[same] == new[same]:
+            same += 1
+        added = len(new) - same
+        return added >= RESTART_WORDS or (final and new != old and same < len(old))
 
     def stop(self):
         """Stop after the current step (the user said stop or turned RadSim off)."""
@@ -180,11 +285,6 @@ class LiveAgent:
         if kill is not None and hasattr(kill, "request_stop"):
             kill.request_stop()
         self.intent.close()
-
-    def _trim(self):
-        """Keep the request and the newest exchanges (long watches and loops)."""
-        while len(self.messages) > 1 + 2 * KEEP_EXCHANGES:
-            del self.messages[1:3]
 
     def _watch_update(self, deadline):
         """Wait for something new on screen (or in its sound), then show it."""
@@ -225,20 +325,36 @@ class LiveAgent:
         content.append({"type": "text", "text": note})
         image = _image_block(shot)
         if image:
+            if image.get("_delta"):
+                content.append({"type": "text", "text": shot.get("note", "")})
             content.append(image)
+        elif shot.get("unchanged"):
+            content.append({"type": "text", "text": "The screen has not changed."})
         return content
 
     # -- the loop ----------------------------------------------------------------
 
     def run(self, wait_s=None):
         """Run until the model says it is done, the user stops it, or the turn cap."""
-        if not self.intent.wait_ready(timeout=wait_s):
-            return {"success": False, "error": "No request was given."}
+        self.session.delta_frames = self.delta
+        self.session.force_keyframe = True
+        # The screen first, as its own message: it is the same however the
+        # request ends, so it can be sent (and cached) while the user talks.
         first = self.session.run({"actions": [{"action": "screenshot"}], "mode": "fast", "screenshot": "always"})
-        content = [self._intent_block()]
+        screen = [{"type": "text", "text": "The screen when the user called you:"}]
         image = _image_block(first)
         if image:
-            content.append(image)
+            screen.append(image)
+        self.messages.append({"role": "user", "content": screen})
+        if self.warm and not self.intent.ready():
+            self._warm_up()
+        if not self.intent.wait_ready(timeout=wait_s):
+            return {"success": False, "error": "No request was given."}
+        content = [self._intent_block()]
+        look = self.session.run({"actions": [{"action": "screenshot"}], "mode": "fast", "screenshot": "auto"})
+        image = _image_block(look)
+        if image:
+            content += [{"type": "text", "text": look.get("note", "The screen now:")}, image]
         self.messages.append({"role": "user", "content": content})
         final_text = ""
         watch_deadline = None
@@ -249,6 +365,13 @@ class LiveAgent:
                 return {"success": False, "stopped": True, "text": final_text or "Stopped.", "turns": self.turns}
             response, timing, results, stop = self._turn()
             self.turns.append(timing)
+            if results == "restart":
+                # The user said more before anything ran: start the step again.
+                self.restarts += 1
+                self.on_event("restart", self.intent.snapshot()[0])
+                self.messages.append({"role": "user", "content": [self._intent_block()]})
+                continue
+            self.restarts = 0
             final_text = "".join(b.get("text", "") for b in response["content"] if b.get("type") == "text")
             if stop:
                 return {"success": False, "stopped": True, "text": final_text, "turns": self.turns}
@@ -274,8 +397,7 @@ class LiveAgent:
                     self.messages[-1]["content"] = list(self.messages[-1]["content"]) + update
                 else:
                     self.messages.append({"role": "user", "content": update})
-                self._keep_newest_image()
-                self._trim()
+                self._tidy(trim=True)
                 continue
             if results is None:
                 # No tool call: done, unless the user has said more since.
@@ -290,9 +412,7 @@ class LiveAgent:
             if self.intent.snapshot()[2] != self.sent_version:
                 results.append(self._intent_block())
             self.messages.append({"role": "user", "content": results})
-            self._keep_newest_image()
-            if watch_deadline is not None:
-                self._trim()
+            self._tidy(trim=watch_deadline is not None)
         return {"success": False, "error": f"Stopped after {self.max_turns} model calls.", "turns": self.turns}
 
     def _turn(self):
@@ -301,7 +421,12 @@ class LiveAgent:
         order = []
         timing = {"first_token_ms": None, "first_action_ms": None}
         response = None
-        for chunk in self.client.stream_chat(self.messages, LIVE_SYSTEM_PROMPT, self.tools, self.max_tokens):
+        stream = self.client.stream_chat(self.messages, LIVE_SYSTEM_PROMPT, self.tools, self.max_tokens)
+        restart = False
+        for chunk in stream:
+            if self._should_restart(calls):
+                restart = True
+                break
             if timing["first_token_ms"] is None and chunk.get("type") in ("text_delta", "tool_input_delta"):
                 timing["first_token_ms"] = round((time.perf_counter() - t0) * 1000, 1)
             if chunk.get("type") == "tool_input_delta" and chunk.get("name") == "computer":
@@ -315,6 +440,18 @@ class LiveAgent:
             elif chunk.get("type") == "final_response":
                 response = chunk["response"]
         timing["model_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        if restart:
+            close = getattr(stream, "close", None)
+            if close:
+                close()  # stop the request: nothing from it has run
+            for call in calls.values():
+                call.worker.shutdown(wait=False)
+            timing["restarted"] = True
+            return None, timing, "restart", False
+        usage = response.get("usage") or {}
+        if usage.get("input_tokens"):
+            timing["input_tokens"] = usage["input_tokens"]
+            timing["cached_tokens"] = usage.get("cache_read_input_tokens", 0)
         self.messages.append({"role": "assistant", "content": response["content"]})
         uses = [b for b in response["content"] if b.get("type") == "tool_use"]
         if not uses:
@@ -341,7 +478,9 @@ class LiveAgent:
             image = _image_block(result)
             results.append(_tool_result(use["id"], result))
             if image:
-                images = [image]
+                # A changed part builds on the pictures before it; a full
+                # screenshot makes the earlier ones in this step needless.
+                images = images + [image] if image.get("_delta") else [image]
         timing["turn_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         self.on_event("turn", timing)
         return response, timing, results + images, stop
@@ -375,9 +514,19 @@ class LiveAgent:
 
 
 def _image_block(result):
+    """The screenshot in a result as a message block (marked if it is only the changed part).
+
+    A refused step (the screen changed where the model meant to act) still
+    carries a fresh screenshot, and the model needs it.
+    """
     from ..agent_api import extract_image_block
 
-    return extract_image_block(result)
+    if isinstance(result, dict) and result.get("stale") and result.get("_image"):
+        result = dict(result, success=True)
+    block = extract_image_block(result)
+    if block is not None and result.get("delta_box"):
+        block["_delta"] = True
+    return block
 
 
 def _tool_result(tool_id, result):

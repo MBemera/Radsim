@@ -34,6 +34,10 @@ def computer_use_client(timeout=120):
     class PinnedComputerClient(OpenRouterClient):
         """OpenRouter, fixed to the pinned model, tuned for fast steps."""
 
+        # Set by LiveAgent: one key per live run, so OpenRouter keeps the run
+        # on one host and DeepSeek's prompt cache on that host is reused.
+        session_key = None
+
         @property
         def model(self):
             return COMPUTER_USE_MODEL_ID
@@ -52,6 +56,8 @@ def computer_use_client(timeout=120):
                 "reasoning": {"enabled": False},
                 "provider": {"sort": "latency"},
             }
+            if self.session_key:
+                kwargs["extra_body"]["session_id"] = self.session_key
             return kwargs
 
     return PinnedComputerClient(api_key, model=COMPUTER_USE_MODEL_ID, timeout=timeout)

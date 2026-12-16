@@ -514,25 +514,59 @@ audio part. It can copy the rest:
 | Run each action as soon as it is written | Built (streamed tool input) |
 | Several actions per model call | Built (prompt asks for it) |
 | Watch the screen by events, not a timer | Built (watch mode) |
-| Send fewer image tokens | Partly (zoom crops on request; otherwise a full screenshot, longest side 1024 or 1280) |
 | Keep the connection open | Built (one client per daemon) |
-| Keep the model's prompt cache warm | Not built. See below. |
-| Warm the cache while the user talks | Not built |
+| Send only what changed on screen, like video | Built 16 Dec (delta frames) |
+| Keep the model's prompt cache warm | Built 16 Dec (append-only history) |
+| Keep one host per session | Built 16 Dec (OpenRouter `session_id`) |
+| Warm the cache while the user talks | Built 16 Dec (screen sent first) |
+| Change course at once when the user says more | Built 16 Dec (restart before any action) |
 
-The cache gap: DeepSeek caches the start of each request on its own and
-reuses it when the next request starts the same way. RadSim's live loop
-rewrites old messages every turn (`_keep_newest_image` turns the last
-screenshot into text, and `_trim` drops the oldest exchange while
-watching). That changes the start of the request each time, so most of
-the prompt is likely read again from scratch on every call. OpenRouter
-also keeps a chat on one provider only while the first messages stay the
-same, and RadSim asks it to sort providers by speed, which may move the
-chat between providers.
+How each one works (`radsim/live/agent.py`, `radsim/computer/session.py`):
 
-The fix to test: keep history append-only between clean-ups, drop old
-screenshots and old turns in one batch now and then (not every turn),
-pin one provider per session, send a crop of the changed area in place of a full screenshot where that is enough, and send `usage` cache numbers to the log
-so the gain shows. Waits on your yes before it is built.
+- Delta frames: after one full screenshot, a step sends only the changed
+  area (plus 12 px), at the same scale, with its place on the screen. If
+  more than 30% changed, or 6 changed parts came in a row, a full
+  screenshot goes instead. If nothing changed, no picture goes.
+- Append-only history: earlier messages are never rewritten between
+  clean-ups, so each request starts with the whole request before it and
+  the provider reads that part from its cache. A clean-up comes when 8
+  screenshots are in the history (or the watch history is too long), and
+  it keeps the newest full screenshot and the changed parts after it.
+  Before this, two functions rewrote the history on every step.
+- One host: one `session_id` per client, so OpenRouter keeps the same
+  host and its cache for every run, system prompt included.
+- Warm-up: the screen goes as its own first message. While the user is
+  still talking, that message is sent once with a 1-token answer, so the
+  provider caches it. `RADSIM_LIVE_WARM=0` turns this off.
+- Restart: if the user adds 2 or more words (or changes words already
+  sent) before any action of the step has run, the request is stopped and
+  sent again with the new words. At most 2 restarts in a row. Once an
+  action has run, new words go with the next step, as before.
+- Each step logs `input_tokens` and `cached_tokens` from the provider.
+- Fixed on the way: when RadSim refused a step because the screen changed
+  where the model meant to act, the fresh screenshot was dropped. It is
+  now sent.
+
+Measured here (`benchmarks/computer_use/loop_design.py`, fake 1920x1080
+screen, scripted model, 12 and 40 steps, each click opens a menu and
+every fourth click loads a new page):
+
+| Per step, median | Old loop | New loop |
+|---|---|---|
+| Request bytes the provider must read again | 15.5 KB | 3.0 KB (5.2x less) |
+| New screenshot pixels | 0.59 Mpx | 0.013 Mpx (45x less) |
+| New pixels over the whole task | 7.08 Mpx | 1.89 Mpx (3.7x less) |
+| RadSim's own time per step (act, settle, look, encode) | 49 to 54 ms | 34 to 35 ms |
+
+What this does not show: model time. Skydive's 17x to 26x is measured
+against older computer use on OpenAI's own model and hardware. RadSim's
+gain on DeepSeek depends on how fast its host reads new input against
+cached input. Run this on a machine with the key to time it:
+
+    python benchmarks/computer_use/loop_design.py --steps 12 --real
+
+It sends the recorded requests of both loops with a 1-token answer (no
+actions run) and prints time to first token and the cached share.
 
 Sources: Latent Space AINews on Skydive; agentspulse.github.io Skydive
 tutorial; vibeleaderboard.ai Skydive article; beinsure.com; DeepSeek

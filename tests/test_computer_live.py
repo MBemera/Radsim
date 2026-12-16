@@ -200,16 +200,24 @@ def test_live_agent_falls_back_when_tool_input_is_not_streamed(session):
     assert any(event[0] == "click" for event in session.backend.events)
 
 
-def test_live_agent_keeps_only_the_newest_screenshot(session):
+def test_live_agent_history_only_grows_until_a_batch_clean_up(session):
+    import radsim.live.agent as agent_module
     from radsim.live.agent import LiveAgent
 
     agent = LiveAgent(FakeModel([]), session, IntentStream())
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "x"}}
-    agent.messages = [{"role": "user", "content": [dict(image)]}, {"role": "assistant", "content": []},
-                      {"role": "user", "content": [dict(image)]}]
-    agent._keep_newest_image()
-    kinds = [b["type"] for m in agent.messages if m["role"] == "user" for b in m["content"]]
-    assert kinds == ["text", "image"]
+    agent.messages = [{"role": "user", "content": [dict(image)]}, {"role": "user", "content": [{"type": "text", "text": "x"}]}]
+    for _ in range(agent_module.KEEP_IMAGES - 1):
+        agent.messages += [{"role": "assistant", "content": []}, {"role": "user", "content": [dict(image, _delta=True)]}]
+    before = [dict(m, content=list(m["content"])) for m in agent.messages]
+    assert agent._tidy() is False and agent.messages == before  # same start: the prompt cache holds
+    # One more full screenshot, then a delta: the clean-up keeps those two only.
+    agent.messages += [{"role": "assistant", "content": []}, {"role": "user", "content": [dict(image)]},
+                       {"role": "assistant", "content": []}, {"role": "user", "content": [dict(image, _delta=True)]}]
+    assert agent._tidy() is True
+    kinds = [(b["type"], bool(b.get("_delta"))) for m in agent.messages if m["role"] == "user" for b in m["content"]]
+    assert kinds.count(("image", False)) == 1 and kinds.count(("image", True)) == 1
+    assert kinds[-2:] == [("image", False), ("image", True)]
 
 
 def test_live_agent_starts_early_and_sends_only_after_the_user_finishes(session):
@@ -231,7 +239,7 @@ def test_live_agent_starts_early_and_sends_only_after_the_user_finishes(session)
     assert result["success"]
     assert ("key", ("Return",)) in events
     assert time.perf_counter() - started >= 0.55  # Enter waited for the end of speech
-    first_request = model.seen[0][0]["content"][0]["text"]
+    first_request = model.seen[0][1]["content"][0]["text"]
     assert "still speaking" in first_request  # the first call went out early
 
 

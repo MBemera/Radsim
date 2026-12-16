@@ -242,9 +242,12 @@ def test_long_watch_keeps_the_history_short(session, monkeypatch):
     intent = IntentStream()
     intent.push("caption this for an hour", final=True)
     model = WatchModel(looks=40)
-    agent = agent_module.LiveAgent(model, session, intent)
+    tidies = []
+    agent = agent_module.LiveAgent(model, session, intent, on_event=lambda kind, data: tidies.append(data) if kind == "tidy" else None)
     agent.run(wait_s=1)
-    assert len(agent.messages) <= 1 + 2 * agent_module.KEEP_EXCHANGES + 1
+    assert len(agent.messages) <= agent_module.BASE + 2 * agent_module.KEEP_EXCHANGES + 1
+    # Clean-ups come in batches, so most steps leave the start of the history alone.
+    assert 1 <= len(tidies) <= 40 // agent_module.KEEP_EXCHANGES + 1
 
 
 def test_parse_duration():

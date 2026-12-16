@@ -39,6 +39,10 @@ MODES = {
 }
 TINY_CHANGE_PIXELS = 400
 STALE_MARGIN_PX = 24  # a change this close to a click point makes the view stale
+# Delta frames (live mode): when only part of the screen changed, send that
+# part instead of the whole screen, like a video stream sends changed blocks.
+DELTA_MAX_SHARE = 0.3  # send a full frame when more than this share changed
+DELTA_PAD_PX = 12  # margin around the changed area, in screen pixels
 MAX_STILL_BOOST_MS = 200
 BETWEEN_CHANGE_MS = 120  # how long to wait for a reaction between actions
 CLICK_KINDS = {"click": (1, 1), "double_click": (1, 2), "triple_click": (1, 3), "right_click": (3, 1), "middle_click": (2, 1)}
@@ -79,6 +83,8 @@ class ComputerSession:
         self._lock = threading.Lock()
         self.notes = None  # the notes layer (overlay.py), opened on first note
         self.notes_error = None
+        self.delta_frames = False  # live mode turns this on (see LiveAgent)
+        self.force_keyframe = False  # the next screenshot must be a full one
 
     def _ignore(self):
         areas = list(self.note_areas)  # RadSim's own notes are not a change
@@ -252,10 +258,39 @@ class ComputerSession:
         self.last_frame = frame
         return frame, changed, (time.perf_counter() - start) * 1000
 
-    def screenshot_payload(self, frame, mode, zoom=None):
+    def _delta_box(self, frame):
+        """In delta mode: the changed area to send (frame pixels), "same", or None for a full frame."""
+        seen = self.seen_frame
+        if not self.delta_frames or self.force_keyframe or seen is None or self.scaler is None:
+            return None
+        if (seen.width, seen.height) != (frame.width, frame.height):
+            return None
+        if frame.same_as(seen):
+            return "same"
+        box = frame.changed_box(seen)  # no areas left out: the crop must hold every changed pixel
+        if box is None:
+            return "same"
+        left, top, right, bottom = box
+        left, top = max(0, left - DELTA_PAD_PX), max(0, top - DELTA_PAD_PX)
+        right, bottom = min(frame.width, right + DELTA_PAD_PX), min(frame.height, bottom + DELTA_PAD_PX)
+        if (right - left) * (bottom - top) > DELTA_MAX_SHARE * frame.width * frame.height:
+            return None
+        return left, top, right, bottom
+
+    def screenshot_payload(self, frame, mode, zoom=None, delta=None):
         settings = MODES[mode]
         start = time.perf_counter()
-        if zoom is not None:
+        if delta is not None:
+            # Same scale as the full screenshot, so a crop pixel is a screenshot pixel.
+            scale = self.scaler.image_width / frame.width
+            part = crop(frame, delta)
+            side = max(1, round(max(part.width, part.height) * scale))
+            data, media_type, width, height = part.encode(max_side=side, image_format=settings["format"])
+            left, top, right, bottom = delta
+            info = {"delta_box": [int(left * scale), int(top * scale), round(right * scale), round(bottom * scale)]}
+            self.seen_frame = frame
+            self.note_areas = []
+        elif zoom is not None:
             # Frames can be bigger than the input space (Retina), so map
             # image coordinates to frame pixels, not to input points.
             fx = frame.width / self.scaler.image_width
@@ -269,6 +304,7 @@ class ComputerSession:
             self.scaler = Scaler(self.backend.width, self.backend.height, width, height)
             self.seen_frame = frame
             self.note_areas = []
+            self.force_keyframe = False
             info = {}
         info["encode_ms"] = round((time.perf_counter() - start) * 1000, 1)
         info["image_size"] = [width, height]
@@ -573,7 +609,24 @@ class ComputerSession:
         self.settled_frame = frame if acted and settle_policy != "none" and zoom is None else None
         result = {"success": True, "steps": steps, "screen_changed": changed}
         new_for_model = not frame.same_as(self.seen_frame)
-        if want_shot == "always" or zoom is not None or (want_shot == "auto" and new_for_model) or any(a.type == "screenshot" for a in actions):
+        wants_look = want_shot == "always" or zoom is not None or (want_shot == "auto" and new_for_model) or any(a.type == "screenshot" for a in actions)
+        delta = self._delta_box(frame) if wants_look and zoom is None else None
+        if delta == "same":
+            # Delta mode: the model already has this exact picture.
+            result["note"] = "Screen unchanged since your last screenshot; none attached."
+            result["unchanged"] = True
+        elif delta is not None:
+            payload, info = self.screenshot_payload(frame, mode, delta=delta)
+            result["_image"] = payload
+            result["delta_box"] = info["delta_box"]
+            timings.update(info)
+            x1, y1, x2, y2 = info["delta_box"]
+            result["note"] = (
+                f"Only the changed part of the screen is attached: the area from ({x1},{y1}) to ({x2},{y2}) "
+                "of your last full screenshot, at the same scale. Everything outside it is unchanged. "
+                "Keep using full-screenshot coordinates."
+            )
+        elif wants_look:
             if self.seen_frame is not None and zoom is None:
                 box = self._box(frame, self.seen_frame)
                 if box is not None:
