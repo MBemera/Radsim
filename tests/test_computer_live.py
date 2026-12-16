@@ -403,7 +403,7 @@ class FakePortal:
             member, body = call.member, call.body
             self.calls.append((member, body))
             if member == "Get":
-                self.bus.reply(call, "v", (Variant("u", versions[body[0]]),))
+                self.bus.reply(call, "v", (Variant("u", versions.get(body[0], 0)),))
             elif member == "CreateSession":
                 self._respond(call, body[-1], {"session_handle": "/org/freedesktop/portal/desktop/session/1/s"})
             elif member in ("SelectDevices", "SelectSources"):
@@ -415,6 +415,8 @@ class FakePortal:
                 })
             elif member == "Screenshot":
                 self._respond(call, body[-1], {"uri": "file://" + str(self.picture)})
+            elif member.startswith("Notify"):
+                self.bus.reply(call, "", ())  # RadSim waits for each reply to keep input in order
 
     def stop(self):
         self.running = False
@@ -469,7 +471,8 @@ def test_portal_backend_drives_input_through_remote_desktop(private_bus, tmp_pat
         assert notes[0] == ("NotifyPointerMotionAbsolute", [42, 10.0, 5.0])
         assert ("NotifyPointerButton", [0x110, 1]) in notes and ("NotifyPointerButton", [0x110, 0]) in notes
         keys = [body for member, body in notes if member == "NotifyKeyboardKeysym"]
-        assert keys[:4] == [[0x48, 1], [0x48, 0], [0x69, 1], [0x69, 0]]
+        assert keys[:2] == [[0xFFE1, 1], [0xFFE1, 0]]  # one Shift tap so the app has the keymap first
+        assert keys[2:6] == [[0x48, 1], [0x48, 0], [0x69, 1], [0x69, 0]]
         assert [0xFFE3, 1] in keys and [0x73, 1] in keys
         restore = [body for member, body in fake.calls if member == "SelectDevices"][0][1]
         assert restore["persist_mode"] == 2

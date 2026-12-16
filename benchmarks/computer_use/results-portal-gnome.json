@@ -1,0 +1,372 @@
+{
+  "size": "1920x1080",
+  "trials": 5,
+  "setups": [
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 33.6,
+          "p95": 80.0,
+          "n": 5
+        },
+        "act_look": {
+          "median": 186.4,
+          "p95": 234.6,
+          "n": 25
+        },
+        "batch5": {
+          "median": 922.3,
+          "p95": 992.0,
+          "n": 5
+        },
+        "type": {
+          "median": 1127.1,
+          "p95": 1316.8,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0,
+      "live_view": false
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 66.8,
+          "p95": 91.8,
+          "n": 5
+        },
+        "act_look": {
+          "median": 208.5,
+          "p95": 243.7,
+          "n": 25
+        },
+        "batch5": {
+          "median": 978.3,
+          "p95": 992.5,
+          "n": 5
+        },
+        "type": {
+          "median": 1089.8,
+          "p95": 1295.6,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0,
+      "live_view": false
+    },
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 150,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 34.0,
+          "p95": 34.3,
+          "n": 5
+        },
+        "act_look": {
+          "median": 397.3,
+          "p95": 425.2,
+          "n": 25
+        },
+        "batch5": {
+          "median": 1019.2,
+          "p95": 1300.9,
+          "n": 5
+        },
+        "type": {
+          "median": 963.4,
+          "p95": 1143.3,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 2,
+      "learned_extra_wait_ms": 79.5,
+      "overall_pass_rate": 100.0,
+      "live_view": false
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 150,
+      "two_step_paint_gap_ms": 0,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 64.7,
+          "p95": 79.8,
+          "n": 5
+        },
+        "act_look": {
+          "median": 441.2,
+          "p95": 499.3,
+          "n": 25
+        },
+        "batch5": {
+          "median": 1059.8,
+          "p95": 1292.3,
+          "n": 5
+        },
+        "type": {
+          "median": 1039.3,
+          "p95": 1377.1,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "20/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 3,
+      "learned_extra_wait_ms": 123.5,
+      "overall_pass_rate": 94.74,
+      "live_view": false
+    },
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 30,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 33.8,
+          "p95": 34.8,
+          "n": 5
+        },
+        "act_look": {
+          "median": 215.9,
+          "p95": 237.1,
+          "n": 25
+        },
+        "batch5": {
+          "median": 1057.8,
+          "p95": 1099.8,
+          "n": 5
+        },
+        "type": {
+          "median": 1038.1,
+          "p95": 1278.7,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0,
+      "live_view": false
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 30,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 68.1,
+          "p95": 77.2,
+          "n": 5
+        },
+        "act_look": {
+          "median": 234.7,
+          "p95": 257.4,
+          "n": 25
+        },
+        "batch5": {
+          "median": 1098.1,
+          "p95": 1104.6,
+          "n": 5
+        },
+        "type": {
+          "median": 1055.6,
+          "p95": 1304.7,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0,
+      "live_view": false
+    },
+    {
+      "mode": "default",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 60,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 35.6,
+          "p95": 42.1,
+          "n": 5
+        },
+        "act_look": {
+          "median": 256.3,
+          "p95": 268.1,
+          "n": 25
+        },
+        "batch5": {
+          "median": 1242.0,
+          "p95": 1318.2,
+          "n": 5
+        },
+        "type": {
+          "median": 1062.6,
+          "p95": 1282.7,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0,
+      "live_view": false
+    },
+    {
+      "mode": "fast",
+      "app_redraw_delay_ms": 0,
+      "two_step_paint_gap_ms": 60,
+      "busy_screen": true,
+      "latency_ms": {
+        "look": {
+          "median": 70.1,
+          "p95": 81.5,
+          "n": 5
+        },
+        "act_look": {
+          "median": 259.6,
+          "p95": 281.2,
+          "n": 25
+        },
+        "batch5": {
+          "median": 1244.8,
+          "p95": 1311.7,
+          "n": 5
+        },
+        "type": {
+          "median": 1081.7,
+          "p95": 1383.0,
+          "n": 5
+        }
+      },
+      "reliability": {
+        "see_all_targets": "5/5",
+        "click_hits_target": "25/25",
+        "screenshot_shows_result": "25/25",
+        "batch_clicks_in_order": "5/5",
+        "batch_screenshot_shows_all": "5/5",
+        "type_exact_text": "5/5",
+        "key_chord": "5/5",
+        "drag_ends": "5/5",
+        "scroll": "5/5",
+        "guard_blocks_chord": "5/5",
+        "kill_switch_stops": "5/5"
+      },
+      "late_paints_seen": 0,
+      "learned_extra_wait_ms": 0,
+      "overall_pass_rate": 100.0,
+      "live_view": false
+    }
+  ],
+  "python": "3.13.18",
+  "backend": "portal",
+  "shm_capture": true,
+  "compositor": "GNOME",
+  "capture_ms_median": 0.0,
+  "baseline_imagemagick_capture_ms": null
+}

@@ -126,6 +126,19 @@ class ComputerSession:
         self.last_frame = frame
         return frame
 
+    def _still_ms(self, settings, still_ms=None):
+        """How long the screen must stay unchanged before we call it still.
+
+        A stream that sends frames only when the screen changes (the portal)
+        can send them further apart than the mode's quiet window on a slow
+        desktop. Never wait less than one and a half of those gaps.
+        """
+        still = (still_ms or settings["still_ms"]) + self.still_boost_ms
+        gap = getattr(self.backend, "frame_gap_ms", 0)
+        if not isinstance(gap, (int, float)):
+            gap = 0
+        return max(still, min(1.5 * gap, MAX_STILL_BOOST_MS))
+
     def settle(self, mode, expect_change, change_ms=None, before=None, still_ms=None, encode_ahead=False):
         """Wait until the screen stops changing. Returns (frame, changed, waited_ms)."""
         if self.view is not None:
@@ -154,7 +167,7 @@ class ComputerSession:
             if not _tiny_change(self._box(newer, frame)):
                 quiet_since = time.perf_counter()
             frame = newer
-            if (time.perf_counter() - quiet_since) * 1000 >= (still_ms or settings["still_ms"]) + self.still_boost_ms:
+            if (time.perf_counter() - quiet_since) * 1000 >= self._still_ms(settings, still_ms):
                 break
         return frame, True, (time.perf_counter() - start) * 1000
 
@@ -189,7 +202,7 @@ class ComputerSession:
         wait = ((settings["change_ms"] if change_ms is None else change_ms) / 1000) if expect_change else 0
         frame, changed = view.wait_change(previous, wait)
         if changed:
-            still = ((still_ms or settings["still_ms"]) + self.still_boost_ms) / 1000
+            still = self._still_ms(settings, still_ms) / 1000
             while True:
                 candidate = view.latest()
                 if encode_ahead:
@@ -216,7 +229,7 @@ class ComputerSession:
                 frame = truth
                 if _tiny_change(box) or time.perf_counter() >= deadline:
                     break
-                still = ((still_ms or settings["still_ms"]) + self.still_boost_ms) / 1000
+                still = self._still_ms(settings, still_ms) / 1000
                 view.wait_still(still, deadline)
         self.last_frame = frame
         return frame, changed, (time.perf_counter() - start) * 1000

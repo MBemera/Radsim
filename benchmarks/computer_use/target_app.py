@@ -55,6 +55,68 @@ BACKGROUND = 0x303030
 BOX = (0x202020, 0xF0F0F0)
 
 
+
+_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+_IGNORE_X_ERRORS = _ERROR_HANDLER(lambda display, event: 0)
+X.XSetErrorHandler.argtypes = [_ERROR_HANDLER]
+X.XSetErrorHandler.restype = ctypes.c_void_p
+
+
+class _WindowAttributes(ctypes.Structure):
+    # Only the leading fields up to map_state are read; the rest is padding.
+    _fields_ = [
+        ("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int), ("depth", ctypes.c_int), ("visual", ctypes.c_void_p),
+        ("root", ctypes.c_ulong), ("class_", ctypes.c_int), ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int), ("_rest", ctypes.c_byte * 64),
+    ]
+
+
+X.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_WindowAttributes)]
+
+
+X.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+X.XInternAtom.restype = ctypes.c_ulong
+X.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+
+
+def _ask_fullscreen(dpy, win):
+    state = X.XInternAtom(dpy, b"_NET_WM_STATE", 0)
+    full = (ctypes.c_ulong * 1)(X.XInternAtom(dpy, b"_NET_WM_STATE_FULLSCREEN", 0))
+    X.XChangeProperty(dpy, win, state, 4, 32, 0, full, 1)  # XA_ATOM, PropModeReplace
+
+
+X.XConvertSelection.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+X.XGetWindowProperty.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long, ctypes.c_int, ctypes.c_ulong,
+    ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p),
+]
+X.XFree.argtypes = [ctypes.c_void_p]
+SELECTION_NOTIFY = 31
+
+
+def _read_property(dpy, win, prop):
+    kind, fmt, count, after, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+    if X.XGetWindowProperty(dpy, win, prop, 0, 1 << 20, 1, 0, ctypes.byref(kind), ctypes.byref(fmt),
+                            ctypes.byref(count), ctypes.byref(after), ctypes.byref(data)) != 0 or not data.value:
+        return ""
+    try:
+        return ctypes.string_at(data.value, count.value * max(1, fmt.value // 8)).decode("utf-8", "replace")
+    finally:
+        X.XFree(data)
+
+
+def _wait_viewable(dpy, win, timeout=3.0):
+    attributes = _WindowAttributes()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if X.XGetWindowAttributes(dpy, win, ctypes.byref(attributes)) and attributes.map_state == 2:  # IsViewable
+            return
+        time.sleep(0.01)
+
 def palette(count):
     """Distinct, saturated colours that never collide with the background."""
     colours = []
@@ -103,10 +165,17 @@ def main():
     win = X.XCreateSimpleWindow(dpy, root, 0, 0, width, height, 0, 0, BACKGROUND)
     X.XStoreName(dpy, win, b"RadSim target app")
     X.XSelectInput(dpy, win, MASK)
+    # Under a window manager (GNOME, KDE, Xwayland on Hyprland) the map is not
+    # instant, and focusing a window that is not viewable yet is an X error
+    # that would end the app. Ignore such errors and focus once it is shown.
+    X.XSetErrorHandler(_IGNORE_X_ERRORS)
+    _ask_fullscreen(dpy, win)  # so a top bar or dock does not shift the targets
     X.XMapRaised(dpy, win)
     gc = X.XCreateGC(dpy, win, 0, None)
     X.XSync(dpy, 0)
+    _wait_viewable(dpy, win)
     X.XSetInputFocus(dpy, win, 2, 0)  # RevertToParent, CurrentTime
+    X.XSync(dpy, 0)
 
     positions = layout(width, height, args.targets, args.seed)
     colours = palette(len(positions))
@@ -169,6 +238,9 @@ def main():
                 return i
         return None
 
+    CLIPBOARD = X.XInternAtom(dpy, b"CLIPBOARD", 0)
+    UTF8 = X.XInternAtom(dpy, b"UTF8_STRING", 0)
+    PASTE_PROP = X.XInternAtom(dpy, b"RADSIM_PASTE", 0)
     staged = {}
     event = ctypes.create_string_buffer(192)
     keysym = ctypes.c_ulong()
@@ -184,6 +256,13 @@ def main():
             y = int.from_bytes(event.raw[68:72], "little", signed=True)
             detail = int.from_bytes(event.raw[84:88], "little")
             state = int.from_bytes(event.raw[80:84], "little")
+            if kind == SELECTION_NOTIFY:
+                prop = int.from_bytes(event.raw[56:64], "little")
+                pasted = _read_property(dpy, win, prop) if prop else ""
+                emit({"type": "key", "keysym": 0, "text": pasted, "state": 0, "paste": True})
+                typed.extend(pasted)
+                redraw_due = time.monotonic() + args.slow_ms / 1000
+                continue
             if kind == MAPPING_NOTIFY:
                 X.XRefreshKeyboardMapping(event)
                 continue
@@ -208,6 +287,10 @@ def main():
                     text = chr(keysym.value & 0xFFFFFF)
                 elif 0x20 <= keysym.value <= 0xFF:
                     text = chr(keysym.value)
+                if state & 4:  # Control held: a shortcut, not text
+                    text = ""
+                    if keysym.value in (ord("v"), ord("V")):  # paste the clipboard, like a real text box
+                        X.XConvertSelection(dpy, CLIPBOARD, UTF8, PASTE_PROP, win, 0)
                 emit({"type": "key", "keysym": keysym.value, "text": text, "state": state})
                 if text and (text.isprintable() or text == " "):
                     typed.append(text)

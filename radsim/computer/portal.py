@@ -38,6 +38,13 @@ PORTAL_PATH = "/org/freedesktop/portal/desktop"
 REMOTE = "org.freedesktop.portal.RemoteDesktop"
 CAST = "org.freedesktop.portal.ScreenCast"
 SHOT = "org.freedesktop.portal.Screenshot"
+CLIP = "org.freedesktop.portal.Clipboard"
+KEYMAP_SETTLE_S = 0.06
+POINTER_SETTLE_S = 0.05
+BURST_GAP_MS = 150
+LOOK_QUIET_MS = 40  # a look waits this long after the last frame, if that frame is newer
+LOOK_QUIET_MAX_MS = 200  # frames closer than this belong to one burst of changes
+TEXT_MIME_TYPES = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"]
 TOKEN_FILE = Path.home() / ".radsim" / "portal-restore-token"
 BUTTON_CODES = {1: 0x110, 2: 0x112, 3: 0x111}  # evdev BTN_LEFT, BTN_MIDDLE, BTN_RIGHT
 NO_REPLY = 0x1
@@ -82,6 +89,18 @@ def char_keysym(char):
     return 0x01000000 + code
 
 
+def _split_for_layout(text):
+    """Split text into runs: plain ASCII (on every Latin layout) and the rest."""
+    runs = []
+    for char in text:
+        paste = not (char in "\n\t" or 0x20 <= ord(char) <= 0x7E)
+        if runs and runs[-1][1] == paste:
+            runs[-1][0] += char
+        else:
+            runs.append([char, paste])
+    return [(run, paste) for run, paste in runs]
+
+
 class _FrameReader:
     """Reads raw BGRx frames from a PipeWire node through gst-launch-1.0."""
 
@@ -99,6 +118,7 @@ class _FrameReader:
         self.frame = None
         self.seq = 0
         self.at = 0.0
+        self.gap_ms = 0.0  # typical gap between frames while the screen changes
         self.error = None
         self._new = threading.Condition()
         self.thread = threading.Thread(target=self._read, name="radsim-portal-frames", daemon=True)
@@ -117,8 +137,15 @@ class _FrameReader:
                         raise EOFError("the screen stream ended")
                     got += count
                 frame = Frame(self.width, self.height, bytes(data), self.width * 4, "BGRX")
+                now = time.monotonic()
                 with self._new:
-                    self.frame, self.seq, self.at = frame, self.seq + 1, time.monotonic()
+                    gap = (now - self.at) * 1000
+                    if self.at and gap < BURST_GAP_MS:
+                        # Frames in one burst of changes. A slow desktop (no GPU,
+                        # a big screen) sends them far apart, and a quiet window
+                        # shorter than this gap would call the screen still too soon.
+                        self.gap_ms = gap if not self.gap_ms else 0.8 * self.gap_ms + 0.2 * gap
+                    self.frame, self.seq, self.at = frame, self.seq + 1, now
                     self._new.notify_all()
         except (EOFError, OSError, ValueError) as error:
             with self._new:
@@ -158,7 +185,11 @@ class PortalBackend:
         self.sender = self.bus.unique_name.lstrip(":").replace(".", "_")
         self._token = 0
         self.dialog_timeout = dialog_timeout
-        self.has = {iface: self._version(iface) for iface in (REMOTE, CAST, SHOT)}
+        self.has = {iface: self._version(iface) for iface in (REMOTE, CAST, SHOT, CLIP)}
+        self.clipboard = False
+        self._keyboard_ready = False
+        self._held = set()
+        self._pointer_ready = False
         self.session = None
         self.stream = None
         self.reader = None
@@ -221,7 +252,18 @@ class PortalBackend:
                 if restore:
                     options["restore_token"] = Variant("s", restore)
             self._request(CAST, "SelectSources", "o", (self.session,), options)
+        if remote and self.has[CLIP]:
+            # Typing works by keysym, and GNOME and KDE can only type keysyms
+            # that the user's keyboard layout has. Text outside it (accents on
+            # a US layout, emoji, other scripts) goes in by paste instead.
+            try:
+                self.bus.call(PORTAL, PORTAL_PATH, CLIP, "RequestClipboard", "oa{sv}", (self.session, {}))
+            except DBusError:
+                pass
         results = self._request(base, "Start", "os", (self.session, ""), {})
+        self.clipboard = bool(results.get("clipboard_enabled"))
+        if self.clipboard:
+            self.bus.add_match(f"type='signal',interface='{CLIP}',member='SelectionTransfer'")
         token = results.get("restore_token")
         if token:
             TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -260,7 +302,12 @@ class PortalBackend:
         return Frame(image.width, image.height, raw, image.width * 4, "BGRX")
 
     def _notify(self, member, signature, *args):
-        self.bus.send(1, PORTAL_PATH, REMOTE, member, PORTAL, "oa{sv}" + signature, (self.session, {}) + args, flags=NO_REPLY)
+        # Wait for each reply. xdg-desktop-portal handles method calls on a
+        # thread pool, so calls sent without waiting can reach the desktop out
+        # of order: on GNOME a key release overtook its press, which left keys
+        # held (auto-repeat) and dropped clicks. One local round trip per event
+        # costs well under a millisecond and keeps the order exact.
+        self.bus.call(PORTAL, PORTAL_PATH, REMOTE, member, "oa{sv}" + signature, (self.session, {}) + args)
 
     def _need_input(self):
         if not self.input_devices or self.stream is None:
@@ -275,11 +322,29 @@ class PortalBackend:
             _, seq = self.reader.latest(timeout=timeout)
             frame, _ = self.reader.latest(after_seq=seq, timeout=timeout)
             return frame
-        frame, _ = self.reader.latest(timeout=timeout)
+        frame, seq = self.reader.latest(timeout=timeout)
+        # The stream sends a frame only after the desktop has drawn a change,
+        # so the newest frame can be a step behind a screen that is changing
+        # right now (a window that just opened shows up empty first). If the
+        # last frame is very recent, wait until the stream goes quiet. A still
+        # screen costs nothing: its last frame is old and already true.
+        quiet = min(max(LOOK_QUIET_MS, 1.5 * self.reader.gap_ms), LOOK_QUIET_MAX_MS) / 1000
+        deadline = time.monotonic() + timeout
+        while time.monotonic() - self.reader.at < quiet and time.monotonic() < deadline:
+            wait = quiet - (time.monotonic() - self.reader.at)
+            try:
+                frame, seq = self.reader.latest(after_seq=seq, timeout=max(wait, 0.001))
+            except PortalError:
+                break
         return frame
 
     def open_watcher(self):
         return _Watcher(self)
+
+    @property
+    def frame_gap_ms(self):
+        """How far apart the desktop sends frames while something changes."""
+        return self.reader.gap_ms if self.reader is not None else 0.0
 
     # -- pointer ---------------------------------------------------------------
 
@@ -288,6 +353,14 @@ class PortalBackend:
         x = max(0, min(self.width - 1, int(x)))
         y = max(0, min(self.height - 1, int(y)))
         self._notify("NotifyPointerMotionAbsolute", "udd", self.stream, float(x), float(y))
+        if not self._pointer_ready:
+            # On GNOME a click right after the first move of a new session was
+            # often lost: the app had not yet been told the pointer entered its
+            # window. A short wait and the same move again, once per session,
+            # fixed it in every run.
+            self._pointer_ready = True
+            time.sleep(POINTER_SETTLE_S)
+            self._notify("NotifyPointerMotionAbsolute", "udd", self.stream, float(x), float(y))
         self._last_pos = (x, y)
 
     def button(self, number, press):
@@ -318,21 +391,84 @@ class PortalBackend:
         return value or _FALLBACK_KEYSYMS.get(name, 0)
 
     def _key(self, sym, press):
+        if not self._keyboard_ready:
+            # On GNOME the first keys of a new session reach the app before it
+            # has the session's keymap, and the app drops them. A Shift tap and
+            # a short wait, once per session, lets the keymap land first.
+            self._keyboard_ready = True
+            shift = self.keysym("Shift_L")
+            self._notify("NotifyKeyboardKeysym", "iu", shift, 1)
+            self._notify("NotifyKeyboardKeysym", "iu", shift, 0)
+            time.sleep(KEYMAP_SETTLE_S)
         self._notify("NotifyKeyboardKeysym", "iu", sym, 1 if press else 0)
+        if press:
+            self._held.add(sym)
+        else:
+            self._held.discard(sym)
+
+    def release_all(self):
+        """Let go of every key RadSim still holds, so no modifier stays stuck."""
+        for sym in list(self._held):
+            try:
+                self._notify("NotifyKeyboardKeysym", "iu", sym, 0)
+            except (DBusError, OSError):
+                pass
+        self._held.clear()
 
     def key_combo(self, keysyms):
         self._need_input()
-        for sym in keysyms:
-            self._key(sym, True)
-        for sym in reversed(keysyms):
-            self._key(sym, False)
+        try:
+            for sym in keysyms:
+                self._key(sym, True)
+        finally:
+            for sym in reversed(keysyms):
+                if sym in self._held:
+                    self._key(sym, False)
 
     def type_text(self, text):
         self._need_input()
-        for char in text:
-            sym = char_keysym(char)
-            self._key(sym, True)
-            self._key(sym, False)
+        for run, needs_paste in _split_for_layout(text):
+            if needs_paste and self.clipboard:
+                self._paste(run)
+                continue
+            for char in run:
+                sym = char_keysym(char)
+                self._key(sym, True)
+                self._key(sym, False)
+
+    def _paste(self, text, timeout=1.5):
+        """Put text on the clipboard through the portal and press Ctrl+V.
+
+        This replaces what the user had on the clipboard. Terminals paste with
+        Ctrl+Shift+V instead, so text outside the layout may not reach them.
+        """
+        data = text.encode("utf-8")
+        self.bus.call(PORTAL, PORTAL_PATH, CLIP, "SetSelection", "oa{sv}", (self.session, {"mime_types": Variant("as", TEXT_MIME_TYPES)}))
+        self.key_combo([self.keysym("Control_L"), char_keysym("v")])
+        served = False
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            wait = 0.15 if served else deadline - time.monotonic()
+            message = self.bus.wait_signal(lambda m: m.member == "SelectionTransfer" and m.body and m.body[0] == self.session, wait)
+            if message is None:
+                break
+            _, _mime, serial = message.body
+            ok = False
+            try:
+                (fd,) = self.bus.call(PORTAL, PORTAL_PATH, CLIP, "SelectionWrite", "ou", (self.session, serial))
+                try:
+                    view = memoryview(data)
+                    while view:
+                        view = view[os.write(fd, view):]
+                    ok = True
+                finally:
+                    os.close(fd)
+            except (DBusError, OSError):
+                ok = False
+            self.bus.call(PORTAL, PORTAL_PATH, CLIP, "SelectionWriteDone", "oub", (self.session, serial, ok))
+            served = served or ok
+        if not served:
+            raise PortalError("The app did not take the pasted text (the desktop never asked RadSim for the clipboard).")
 
     def keys_down(self, names):
         return False
@@ -347,6 +483,8 @@ class PortalBackend:
     def close(self):
         if self.reader is not None:
             self.reader.close()
+        if self.session and self._held:
+            self.release_all()
         if self.session:
             try:
                 self.bus.send(1, self.session, "org.freedesktop.portal.Session", "Close", PORTAL, flags=NO_REPLY)

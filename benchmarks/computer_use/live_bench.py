@@ -178,7 +178,7 @@ def one_run(session, display, how, seed, args, folder):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--backend", choices=["x11", "wayland"], default="wayland")
+    parser.add_argument("--backend", choices=["x11", "wayland", "portal"], default="wayland")
     parser.add_argument("--display", default=":0", help="X display the target app opens on")
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--clicks", type=int, default=5)

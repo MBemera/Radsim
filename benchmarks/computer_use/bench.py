@@ -200,7 +200,7 @@ def run_trial(display, session, seed, mode, slow_ms, busy, folder, stats, passes
 
         # Act + look, one click per call. The screenshot must already
         # show the clicked target turned white (no stale picture).
-        for target_id in ids[:5]:
+        for click_index, target_id in enumerate(ids[:5]):
             x, y = targets[target_id]
             result = session.run({"actions": [{"action": "click", "x": x, "y": y}], "mode": mode})
             for _ in range(2):
@@ -215,6 +215,8 @@ def run_trial(display, session, seed, mode, slow_ms, busy, folder, stats, passes
             hit = len(presses) == 1 and presses[0]["target"] == target_id
             fresh = "_image" in result and looks_white(decode(result), (x, y))
             record("click_hits_target", hit)
+            if not hit:
+                print(f"click miss (click {click_index}, seed {seed}): wanted {target_id} at {(x, y)}, got {events}", file=sys.stderr)
             record("screenshot_shows_result", fresh)
 
         # Five clicks in one call.
@@ -243,6 +245,8 @@ def run_trial(display, session, seed, mode, slow_ms, busy, folder, stats, passes
         events = app.wait_events(lambda ev: any(e.get("keysym") == 0xFF0D for e in ev))
         typed = "".join(e.get("text", "") for e in events if e["type"] == "key" and e.get("keysym") != 0xFF0D)
         record("type_exact_text", typed == text)
+        if typed != text:
+            print(f"type mismatch: wanted {text!r} got {typed!r}", file=sys.stderr)
 
         # Key chord.
         session.run({"actions": [{"action": "key", "keys": "ctrl+a"}], "mode": mode, "screenshot": "never"})
@@ -339,8 +343,8 @@ def main():
     parser.add_argument("--size", default="1920x1080")
     parser.add_argument("--quick", action="store_true", help="one app setup only")
     parser.add_argument("--gaps-only", action="store_true", help="only the two-step paint setups")
-    parser.add_argument("--backend", choices=["x11", "wayland"], default="x11",
-                        help="wayland: drive a running Wayland compositor (Hyprland or Sway); the app runs under its Xwayland")
+    parser.add_argument("--backend", choices=["x11", "wayland", "portal"], default="x11",
+                        help="wayland: drive a running wlroots compositor (Hyprland or Sway); portal: drive GNOME or KDE through the desktop portal; the app runs under Xwayland")
     parser.add_argument("--live", action="store_true", help="use the live view (continuous watching) to settle")
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
@@ -363,13 +367,19 @@ def main():
         setups = [setup for setup in setups if setup[3]]
     report = {"size": args.size, "trials": args.trials, "setups": [], "python": sys.version.split()[0], "backend": args.backend}
     if args.out is None:
-        name = "results" + ("" if args.backend == "x11" else "-wayland") + ("-live" if args.live else "")
+        name = "results" + ("" if args.backend == "x11" else "-" + args.backend + (("-" + os.environ.get("XDG_CURRENT_DESKTOP", "").lower()) if args.backend == "portal" else "")) + ("-live" if args.live else "")
         args.out = str(HERE / (name + ".json"))
     server = XServer(args.display, size) if args.backend == "x11" else NoServer()
     with server, tempfile.TemporaryDirectory() as folder:
         if args.backend == "x11":
             backend = X11Backend(args.display)
             report["shm_capture"] = backend._shm_image is not None
+        elif args.backend == "portal":
+            from radsim.computer.portal import PortalBackend
+
+            backend = PortalBackend()
+            report["shm_capture"] = backend.reader is not None
+            report["compositor"] = os.environ.get("XDG_CURRENT_DESKTOP", "portal")
         else:
             from radsim.computer.wayland import WaylandBackend
 
@@ -382,7 +392,7 @@ def main():
             backend.capture()
             capture.append((time.perf_counter() - start) * 1000)
         report["capture_ms_median"] = round(statistics.median(capture), 2)
-        report["baseline_imagemagick_capture_ms"] = measure_baseline(args.display) if args.backend == "x11" else measure_grim()
+        report["baseline_imagemagick_capture_ms"] = measure_baseline(args.display) if args.backend == "x11" else (measure_grim() if args.backend == "wayland" else None)
         for mode, slow_ms, busy, gap in setups:
             stats, passes = {}, {}
             session = ComputerSession(backend, audit_path=Path(folder) / "audit.jsonl", stop_file=Path(folder) / "stop")
