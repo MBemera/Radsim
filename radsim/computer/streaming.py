@@ -79,7 +79,10 @@ class ActionStream:
         session = self.session
         try:
             action = parse_actions([raw])[0]
-            for x, y in ((action.x, action.y), (action.to_x, action.to_y)):
+            spots = [(action.x, action.y), (action.to_x, action.to_y), *action.points]
+            if action.box is not None:
+                spots += [action.box[:2], action.box[2:]]
+            for x, y in spots:
                 if x is not None and not session.scaler.in_bounds(x, y):
                     raise ActionError(f"({x},{y}) is outside the {session.scaler.image_width}x{session.scaler.image_height} screenshot")
         except ActionError as error:
@@ -137,7 +140,9 @@ class ActionStream:
         if action.target:
             step["found"] = action.found
             step["find_ms"] = action.find_ms
-        if session.targets is not None and action.type != "move":
+        if action.type == "open_app":
+            step["opened"] = action.found
+        if session.targets is not None and action.type not in ("move", "note", "clear_notes"):
             session.targets.forget()  # the screen may change now
         if action.type == "cursor_position":
             px, py = session.backend.pointer()

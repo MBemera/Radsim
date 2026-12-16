@@ -26,6 +26,10 @@ ACTION_TYPES = (
     "wait",
     "screenshot",
     "cursor_position",
+    "path",
+    "open_app",
+    "note",
+    "clear_notes",
 )
 
 POINTER_ACTIONS = {
@@ -56,8 +60,17 @@ for _n in range(1, 25):
 MODIFIER_KEYS = {"Control_L", "Shift_L", "Alt_L", "Super_L"}
 
 # Actions that may name a control ("target") instead of giving x and y.
-TARGET_ACTIONS = {"click", "double_click", "triple_click", "right_click", "middle_click", "move"}
+TARGET_ACTIONS = {"click", "double_click", "triple_click", "right_click", "middle_click", "move", "note"}
 MAX_TARGET_CHARS = 200
+MAX_PATH_POINTS = 400
+MAX_NOTE_ID = 40
+MAX_NOTE_TEXT = 600
+MAX_NOTE_SECONDS = 3600
+NOTE_COLORS = ("yellow", "red", "green", "blue", "cyan", "orange", "pink", "purple", "white", "black")
+NOTE_SIZES = ("small", "normal", "large")
+# Actions that only draw on RadSim's own notes layer: nothing in any app
+# is touched, so they never need a yes and never wait for the screen.
+NOTE_ACTIONS = {"note", "clear_notes"}
 
 
 class ActionError(ValueError):
@@ -83,6 +96,14 @@ class Action:
     screen: tuple | None = None  # set when a target is resolved (screen point)
     found: str = ""  # what the target matched
     find_ms: float = 0.0
+    points: list = field(default_factory=list)  # path, or a note's stroke
+    note_id: str = ""
+    note_ids: list | None = None  # clear_notes: None means every note
+    box: tuple | None = None  # a note's box, screenshot coordinates
+    color: str = "yellow"
+    size: str = "normal"
+    seconds: float = 0.0  # a note's life; 0 means until cleared
+    app: str = ""
 
     def describe(self):
         """Short human text for prompts and logs (typed text is not shown)."""
@@ -100,6 +121,14 @@ class Action:
             return f"{self.type} at ({self.x},{self.y})"
         if self.type == "wait":
             return f"wait {self.ms} ms"
+        if self.type == "path":
+            return f"draw a path of {len(self.points)} points"
+        if self.type == "open_app":
+            return f"open the app {self.app!r}"
+        if self.type == "note":
+            return f"note {self.note_id!r}"
+        if self.type == "clear_notes":
+            return "clear notes" if self.note_ids is None else f"clear notes {self.note_ids}"
         return self.type
 
 
@@ -197,8 +226,74 @@ def parse_actions(raw_actions):
             action.keys = parse_key_combo(keys)
         if kind == "wait":
             action.ms = max(0, min(MAX_WAIT_MS, _int(raw.get("ms", 500), "ms")))
+        if kind == "path":
+            action.points = _points(raw.get("points"), index, minimum=2)
+            action.ms = max(0, min(MAX_WAIT_MS, _int(raw.get("ms", 0), "ms")))
+        if kind == "open_app":
+            app = raw.get("app") or raw.get("name")
+            if not isinstance(app, str) or not app.strip() or len(app) > 100 or any(c in app for c in "/\\;&|`$<>\n"):
+                raise ActionError(f"Action {index} (open_app) needs the app's name, e.g. 'Firefox' (a name, not a path or command)")
+            action.app = app.strip()
+        if kind == "note":
+            _parse_note(raw, action, index)
+        if kind == "clear_notes":
+            ids = raw.get("ids", raw.get("id"))
+            if ids is None or ids == "all":
+                action.note_ids = None
+            else:
+                ids = [ids] if isinstance(ids, str) else ids
+                if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+                    raise ActionError(f"Action {index} (clear_notes): ids must be a note id or a list of them")
+                action.note_ids = ids
         actions.append(action)
     return actions
+
+
+def _points(raw, index, minimum=1):
+    if not isinstance(raw, list) or len(raw) < minimum:
+        raise ActionError(f"Action {index}: points must be a list of at least {minimum} [x, y] pairs")
+    if len(raw) > MAX_PATH_POINTS:
+        raise ActionError(f"Action {index}: at most {MAX_PATH_POINTS} points")
+    points = []
+    for point in raw:
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise ActionError(f"Action {index}: each point is [x, y]")
+        points.append((_int(point[0], "x"), _int(point[1], "y")))
+    return points
+
+
+def _parse_note(raw, action, index):
+    note_id = raw.get("id")
+    if not isinstance(note_id, str) or not note_id.strip() or len(note_id) > MAX_NOTE_ID:
+        raise ActionError(f"Action {index} (note) needs an id (a short name, e.g. 'score'); the same id updates the note")
+    action.note_id = note_id.strip()
+    text = raw.get("text", "")
+    if not isinstance(text, str) or len(text) > MAX_NOTE_TEXT:
+        raise ActionError(f"Action {index} (note): text is at most {MAX_NOTE_TEXT} characters")
+    action.text = text
+    if raw.get("points") is not None:
+        action.points = _points(raw["points"], index, minimum=2)
+    box = raw.get("box")
+    if box is not None:
+        if not isinstance(box, list) or len(box) != 4:
+            raise ActionError(f"Action {index} (note): box is [x1, y1, x2, y2]")
+        action.box = tuple(_int(value, "box") for value in box)
+    if not text and not action.points and action.box is None:
+        raise ActionError(f"Action {index} (note) needs text, points or box")
+    if text and not action.target and ("x" not in raw or "y" not in raw):
+        raise ActionError(f"Action {index} (note) with text needs x and y (its top-left corner) or a target to sit beside")
+    if "x" in raw and "y" in raw:
+        action.x, action.y = _int(raw["x"], "x"), _int(raw["y"], "y")
+    color = raw.get("color", "yellow")
+    if color not in NOTE_COLORS:
+        raise ActionError(f"Action {index} (note): color is one of {', '.join(NOTE_COLORS)}")
+    action.color = color
+    size = raw.get("size", "normal")
+    if size not in NOTE_SIZES:
+        raise ActionError(f"Action {index} (note): size is small, normal or large")
+    action.size = size
+    seconds = raw.get("seconds", 0)
+    action.seconds = max(0.0, min(MAX_NOTE_SECONDS, float(_int(seconds, "seconds")))) if seconds else 0.0
 
 
 @dataclass

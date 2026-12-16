@@ -698,6 +698,11 @@ def main():
     if omarchy_exit is not None:
         sys.exit(omarchy_exit)
 
+    if len(sys.argv) >= 2 and sys.argv[1] == "live":
+        from .live.daemon import handle as handle_live
+
+        sys.exit(handle_live(sys.argv[2:]))
+
     runpod_exit = _handle_runpod_subcommand()
     if runpod_exit is not None:
         sys.exit(runpod_exit)

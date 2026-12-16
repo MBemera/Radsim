@@ -294,3 +294,158 @@ A named click also skips the "your screenshot is out of date" check, because the
 Accuracy: **60 of 60** named clicks hit the named control; 60 of 60 coordinate clicks also hit when aimed at the same point.
 
 On RadSim's side the two paths cost about the same (58 ms against 65 ms). The gain is on the model's side: it can click a named control without first looking at a new screenshot, which saves the picture upload and the model's time reading it, and the click still lands if the window moved. I could not measure the model-side saving here, because no real model key is used in this sandbox.
+
+## 11. Fixed model: DeepSeek V4.1 Flash 1214 (16 December)
+
+Computer use always runs on DeepSeek V4.1 Flash 1214. It cannot be changed
+with `/model`, the config or the main agent's model. The main agent asks
+the `computer` tool for a task in words, and a separate loop on the fixed
+model does the screen work (`radsim/computer/model.py`).
+
+- Provider: OpenRouter, model id `deepseek/deepseek-v4.1-flash-1214` (a
+  dated id that does not move).
+- Key: `OPENROUTER_API_KEY` in `~/.radsim/.env`. Without it, computer use
+  says so and does nothing.
+- Settings: thinking off (it is on by default and slow for clicks),
+  OpenRouter sorts its providers by speed.
+- Risk: OpenRouter lists this model's input as text only. If it refuses
+  screenshots, the first `/live` task says so with the provider's error.
+  DeepSeek's own API takes images, but only under the moving name
+  `deepseek-flash`, so it is not used.
+- Not measured here: openrouter.ai is blocked from the build machine. The
+  first `/live` task on your machine is the real test.
+
+Sources: api-docs.deepseek.com/guides/computer_use/,
+api-docs.deepseek.com/guides/vision, openrouter.ai/deepseek/deepseek-v4.1-flash-20261214,
+ai-tldr.dev/releases/deepseek-v4-1-flash-1214/.
+
+## 12. The Skydive features, one by one
+
+From the "ChatGPT Skydive is AGI" review transcript. Built means code plus
+tests on this branch. Times are RadSim's own work on a headless Sway
+desktop (1280x720), with a scripted model, so the model's own time is not
+in them.
+
+| Feature in the review | In RadSim | Measured |
+| --- | --- | --- |
+| Sees the screen and hears its sound live | Live view wakes on screen change; `RADSIM_LIVE_SCREEN_AUDIO_CMD` feeds speech heard from the screen | A new look on each screen change, at least 1.5 s apart, and every 8 s if nothing changes |
+| Always listening, tells commands from chatter | Hotkey turns the mic on; the speech filter decides each line | 52/52 meant for it acted on, 53/53 others ignored (see 13) |
+| Acts before you finish, stops when told | Partial sentences start the task; "stop" stops it at the next action | Sentence heard to first note: 71 to 82 ms |
+| Writes on the screen (lists, counters, live updates) | `note` and `clear_notes` actions on a click-through layer | First paint 15 ms, update 0.7 ms median, 2.0 ms max |
+| Understands video on screen (captions, translation, counting) | Watch mode: looks again on each change, with text heard from the screen | Unit tested with a scripted model |
+| Very fast direct control (drawing, key runs, closing pop-ups) | `path` action draws with the button held; key runs; click by name | Click by name: see section 10 |
+| Long loops (test, write feedback, repeat for an hour) | Watch mode with a time limit: "for an hour", default 15 min, max 4 h | History trimmed to the last 12 exchanges |
+| Any app | `open_app` finds installed apps by name; the screen tools work on any app | Unit tested |
+| Quick voice start | `radsim live toggle` on a hotkey (section 13) | Mic sign shows 23 to 56 ms after the key |
+
+Left out on purpose: playing poker or any game for real money, bets, and
+buying or selling shares or crypto. The review shows these, but a wrong
+click there loses money that cannot be got back. The model is told never
+to do them, and Send, Pay, Delete and Submit still wait for your yes.
+
+## 13. Hands-free: the hotkey and the microphone
+
+`radsim live toggle` turns the microphone and computer use on or off. The
+first press starts RadSim in the background, so later presses are instant.
+While the mic is on, a red "● RadSim is listening" note shows in the top
+right corner of the screen and `notify-send` pops up. The mic turns itself
+off after 30 minutes with nothing heard.
+
+Other commands: `radsim live yes` / `no` (answer a risky step),
+`radsim live stop` (stop the task, keep listening), `radsim live status`
+(JSON for a bar), `radsim live quit`.
+
+### Hotkey lines
+
+Hyprland / Omarchy (`~/.config/hypr/bindings.conf` or `hyprland.conf`):
+
+```
+bind = SUPER, R, exec, radsim live toggle
+bind = SUPER SHIFT, R, exec, radsim live stop
+bind = SUPER, Y, exec, radsim live yes
+bind = SUPER, N, exec, radsim live no
+```
+
+Omarchy already uses some SUPER keys; pick free ones if these clash.
+
+Sway (`~/.config/sway/config`):
+
+```
+bindsym $mod+r exec radsim live toggle
+bindsym $mod+Shift+r exec radsim live stop
+```
+
+GNOME: Settings > Keyboard > View and Customise Shortcuts > Custom
+Shortcuts > +, command `radsim live toggle`.
+
+KDE Plasma: System Settings > Keyboard > Shortcuts > Add New > Command or
+Script, command `radsim live toggle`.
+
+Waybar (optional, shows the state in the bar):
+
+```
+"custom/radsim": {
+  "exec": "radsim live status",
+  "return-type": "json",
+  "interval": 1,
+  "on-click": "radsim live toggle"
+}
+```
+
+### Your speech programs
+
+RadSim does not ship a speech model. Set these in `~/.radsim/.env` to
+programs you already have:
+
+- `RADSIM_LIVE_VOICE_CMD`: a speech-to-text program on your microphone.
+  It prints one line per sentence. Lines may start with `partial:` (still
+  talking) or `final:` (sentence done); plain lines count as final. It
+  runs only while the mic is on.
+- `RADSIM_LIVE_SCREEN_AUDIO_CMD` (optional): the same, on the screen's
+  sound (for example a PipeWire monitor source), for captions and
+  translation.
+- `RADSIM_LIVE_NAMES` (optional): extra names to call it, comma separated.
+  Default: radsim, rad sim, computer.
+- `RADSIM_LIVE_JUDGE_WITH_MODEL=0` turns off the model check for unclear
+  lines (on by default).
+
+### How it tells speech for it from other speech
+
+Once the mic is on, each finished sentence is judged:
+
+1. Said its name first ("RadSim, open Firefox"): for it. "RadSim is fast"
+   is talk about it, so not for it.
+2. A clear order to the computer ("open the downloads folder", "scroll
+   down"): for it. A weak verb ("show", "find") counts only with a screen
+   word ("show me the downloads folder").
+3. Chatter, questions to people, and talk about others: not for it.
+4. Within 10 s of RadSim acting, short follow-ups ("and the next one",
+   "stop") are for it.
+5. If the speech program tags speakers, the first speaker who gives an
+   order is the owner, and other voices are ignored.
+6. Lines the rules cannot settle go to the fixed model for a yes or no.
+
+Tested with two labelled sets of English lines I wrote (they are in
+`benchmarks/computer_use/`):
+
+- Tuning set, 65 lines: 32/32 meant for it acted on, 33/33 others ignored.
+- Held-out set, 40 lines, written apart and not used while tuning: 19/20
+  meant for it acted on, 20/20 others ignored on the first run. The miss,
+  "undo that", is fixed; it now scores 20/20 and 20/20.
+- The rules take about 35 microseconds a line.
+- End to end on Sway with a fake mic: chatter and "RadSim is pretty quick
+  now" were ignored; "RadSim put a note saying hello in the middle" put the
+  note up 71 to 82 ms after the sentence ended.
+
+Limits: both sets are my own, so real speech will be messier. The model
+check for unclear lines was not run (no key here). A real microphone and
+speech program were not tested.
+
+### Checked on the test desktop
+
+- Clicks go through notes: a click under a note card and inside a drawn
+  box both reached the app below (foot terminal logging mouse clicks).
+- RadSim's own notes do not count as a screen change, so drawing a note
+  never blocks the next click or wakes watch mode.
+- Notes on GNOME use an X11 window through XWayland (GNOME has no layer
+  shell). On macOS notes are not shown yet; RadSim says so in words.

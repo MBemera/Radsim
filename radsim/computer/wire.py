@@ -51,6 +51,10 @@ EVENTS = {
     ("zwlr_screencopy_frame_v1", 4): ("damage", "uuuu"),
     ("zwlr_screencopy_frame_v1", 5): ("linux_dmabuf", "uuu"),
     ("zwlr_screencopy_frame_v1", 6): ("buffer_done", ""),
+    ("wl_surface", 0): ("enter", "o"),
+    ("wl_surface", 1): ("leave", "o"),
+    ("zwlr_layer_surface_v1", 0): ("configure", "uuu"),
+    ("zwlr_layer_surface_v1", 1): ("closed", ""),
 }
 
 # Requests we send: interface -> name -> opcode.
@@ -69,6 +73,18 @@ REQUESTS = {
     },
     "zwp_virtual_keyboard_manager_v1": {"create_virtual_keyboard": 0},
     "zwp_virtual_keyboard_v1": {"keymap": 0, "key": 1, "modifiers": 2, "destroy": 3},
+    # For the notes layer (overlay.py).
+    "wl_compositor": {"create_surface": 0, "create_region": 1},
+    "wl_surface": {
+        "destroy": 0, "attach": 1, "damage": 2, "frame": 3, "set_opaque_region": 4,
+        "set_input_region": 5, "commit": 6, "set_buffer_scale": 8, "damage_buffer": 9,
+    },
+    "wl_region": {"destroy": 0, "add": 1},
+    "zwlr_layer_shell_v1": {"get_layer_surface": 0},
+    "zwlr_layer_surface_v1": {
+        "set_size": 0, "set_anchor": 1, "set_exclusive_zone": 2, "set_margin": 3,
+        "set_keyboard_interactivity": 4, "ack_configure": 6, "destroy": 7,
+    },
 }
 
 

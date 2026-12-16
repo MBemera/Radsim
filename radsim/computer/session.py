@@ -42,7 +42,8 @@ STALE_MARGIN_PX = 24  # a change this close to a click point makes the view stal
 MAX_STILL_BOOST_MS = 200
 BETWEEN_CHANGE_MS = 120  # how long to wait for a reaction between actions
 CLICK_KINDS = {"click": (1, 1), "double_click": (1, 2), "triple_click": (1, 3), "right_click": (3, 1), "middle_click": (2, 1)}
-VISIBLE_EFFECT = {"click", "double_click", "triple_click", "right_click", "middle_click", "type", "key", "scroll", "drag", "mouse_up"}
+VISIBLE_EFFECT = {"click", "double_click", "triple_click", "right_click", "middle_click", "type", "key", "scroll", "drag", "mouse_up", "path", "open_app"}
+NOTE_OFFSET = (18, -12)  # a note given a target sits just right of it
 
 
 def _tiny_change(box):
@@ -64,6 +65,7 @@ class ComputerSession:
         self.audit_path = audit_path
         self.last_frame = None  # last frame captured
         self.seen_frame = None  # last frame the model was shown
+        self.note_areas = []  # where RadSim drew or took away notes since then
         self.scaler = None
         self.still_boost_ms = 0  # learned extra quiet time for slow-painting apps
         self.late_changes = 0
@@ -75,11 +77,26 @@ class ComputerSession:
         self._encoder = None  # thread pool for encoding ahead (live mode)
         self._encodes = {}  # id(frame) -> (frame, max_side, format, future)
         self._lock = threading.Lock()
+        self.notes = None  # the notes layer (overlay.py), opened on first note
+        self.notes_error = None
 
     def _ignore(self):
-        if not getattr(self.backend, "capture_has_cursor", False):
-            return ()
-        return [(x - 16, y - 16, x + 64, y + 64) for x, y in self.pointer_spots]
+        areas = list(self.note_areas)  # RadSim's own notes are not a change
+        if self.notes is not None:
+            # A note with a time limit can go away at any moment.
+            areas += [area for area in self.notes.board.timed_areas() if area is not None]
+        if getattr(self.backend, "capture_has_cursor", False):
+            areas += [(x - 16, y - 16, x + 64, y + 64) for x, y in self.pointer_spots]
+        return areas
+
+    def _mark_note_area(self, note):
+        from .overlay import note_area
+
+        if note is None:
+            return
+        area = note_area(note, getattr(self.backend, "width", None), getattr(self.backend, "height", None))
+        if area is not None:
+            self.note_areas.append(area)
 
     def _note_pointer(self, x, y):
         self.kill_switch.note_pointer(x, y)
@@ -251,6 +268,7 @@ class ComputerSession:
             data, media_type, width, height = self._encode(frame, settings["max_side"], settings["format"])
             self.scaler = Scaler(self.backend.width, self.backend.height, width, height)
             self.seen_frame = frame
+            self.note_areas = []
             info = {}
         info["encode_ms"] = round((time.perf_counter() - start) * 1000, 1)
         info["image_size"] = [width, height]
@@ -335,7 +353,83 @@ class ComputerSession:
             backend.key_combo([backend.keysym(name) for name in action.keys])
         elif kind == "wait":
             time.sleep(action.ms / 1000)
+        elif kind == "path":
+            points = [self.scaler.to_screen(x, y) for x, y in action.points]
+            backend.move(*points[0])
+            backend.button(1, True)
+            pause = action.ms / 1000 / max(1, len(points) - 1)
+            for x, y in points[1:]:
+                backend.move(x, y)
+                time.sleep(pause or 0.002)
+            backend.button(1, False)
+            self._note_pointer(*points[-1])
+        elif kind == "open_app":
+            from .apps import AppError, open_app
+
+            try:
+                action.found = open_app(action.app)
+            except (AppError, OSError) as error:
+                raise ActionError(f"open_app: {error}") from None
+        elif kind == "note":
+            from .overlay import OverlayUnavailable
+
+            try:
+                self._note(action)
+            except OverlayUnavailable as error:
+                raise ActionError(f"note: {error}. Tell the user in your reply instead.") from None
+        elif kind == "clear_notes":
+            self.take_notes(action.note_ids)
         # screenshot and cursor_position act in run()
+
+    def notes_layer(self):
+        """The notes layer, opened once. Raises OverlayUnavailable."""
+        from .overlay import OverlayUnavailable, open_overlay
+
+        if self.notes is None:
+            if self.notes_error:
+                raise OverlayUnavailable(self.notes_error)
+            try:
+                self.notes = open_overlay(getattr(self.backend, "name", None))
+            except OverlayUnavailable as error:
+                self.notes_error = str(error)
+                raise
+        return self.notes
+
+    def _note(self, action):
+        from .overlay import Note
+
+        to_screen = self.scaler.to_screen
+        x = y = None
+        if action.target:
+            cx, cy = self._resolve(action)
+            x, y = cx + NOTE_OFFSET[0], cy + NOTE_OFFSET[1]
+        elif action.x is not None:
+            x, y = to_screen(action.x, action.y)
+        box = None
+        if action.box is not None:
+            box = (*to_screen(action.box[0], action.box[1]), *to_screen(action.box[2], action.box[3]))
+        note = Note(
+            id=action.note_id, text=action.text, x=x, y=y,
+            points=[to_screen(px, py) for px, py in action.points], box=box,
+            color=action.color, size=action.size,
+            until=time.monotonic() + action.seconds if action.seconds else None,
+        )
+        self.put_note(note)
+
+    def put_note(self, note):
+        """Show or update a note. Raises OverlayUnavailable."""
+        layer = self.notes_layer()
+        self._mark_note_area(layer.board.notes.get(note.id))
+        self._mark_note_area(note)
+        layer.set(note)
+
+    def take_notes(self, ids=None):
+        """Take notes away (all when ids is empty). Returns how many."""
+        if self.notes is None:
+            return 0
+        for note_id in ids or list(self.notes.board.notes):
+            self._mark_note_area(self.notes.board.notes.get(note_id))
+        return self.notes.remove(ids)
 
     def open_stream(self, mode="default", approved=False, partial_intent=False, confirm_reason=""):
         """Run actions one by one as the model writes them (see streaming.py)."""
@@ -365,7 +459,10 @@ class ComputerSession:
 
         self.scaler = self._scaler_for(mode)
         for index, action in enumerate(actions):
-            for x, y in ((action.x, action.y), (action.to_x, action.to_y)):
+            spots = [(action.x, action.y), (action.to_x, action.to_y), *action.points]
+            if action.box is not None:
+                spots += [action.box[:2], action.box[2:]]
+            for x, y in spots:
                 if x is not None and not self.scaler.in_bounds(x, y):
                     return {
                         "success": False,
@@ -424,7 +521,9 @@ class ComputerSession:
                     step["find_ms"] = action.find_ms
                     if action.screen is not None:
                         step["at"] = list(self.scaler.to_image(*action.screen))
-                if self.targets is not None and action.type != "move":
+                if action.type == "open_app":
+                    step["opened"] = action.found
+                if self.targets is not None and action.type not in ("move", "note", "clear_notes"):
                     self.targets.forget()  # the screen may change now
                 if action.type == "cursor_position":
                     px, py = self.backend.pointer()

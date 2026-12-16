@@ -165,6 +165,14 @@ class KillSwitch:
         self.stop_file = Path(stop_file)
         self.tolerance = tolerance
         self.expected_pointer = None
+        self.forced = None  # a stop asked for in words or by the hotkey
+
+    def request_stop(self, reason="Stopped: the user said stop"):
+        """Stop the next action (voice "stop", the hotkey, turning RadSim off)."""
+        self.forced = reason
+
+    def clear_stop(self):
+        self.forced = None
 
     def arm(self):
         """Call before a run; forgets old pointer state."""
@@ -176,6 +184,8 @@ class KillSwitch:
         self.expected_pointer = (x, y)
 
     def check(self):
+        if self.forced:
+            raise StopRequested(self.forced)
         if self.stop_file.exists():
             raise StopRequested("Stopped: the stop file was created")
         keys_down = getattr(self.backend, "keys_down", None)

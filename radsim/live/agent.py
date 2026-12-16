@@ -33,12 +33,36 @@ The user may still be speaking. Their request can grow while you work, and you w
 - In every computer call, write "mode" and "confirm_reason" (when the batch sends, posts, pays, deletes or submits) BEFORE "actions". Each action runs the moment you finish writing it, so put the actions in order and write them without delay.
 - Put several actions in one call. Coordinates are pixels in the newest screenshot.
 - To click a labelled control (a button, menu item, link, check box or field), give "target" with its visible name instead of x and y, for example {"action": "click", "target": "Save"}. It is faster, needs no fresh screenshot, and does not miss if the window moved. Use x and y for things with no name, such as a spot in a picture or a canvas.
+- To start an app, use {"action": "open_app", "app": "Firefox"}. To draw (a whiteboard, a signature-free sketch), use {"action": "path", "points": [[x,y], ...]}: the mouse button is held along the points.
+- To show the user something, write on their screen with notes. {"action": "note", "id": "score", "text": "...", "x": 40, "y": 40, "color": "green"} puts a card there; the same id later replaces it, which is how you keep a counter, a caption or a running analysis up to date. A note can sit beside a control ("target" instead of x and y), mark an area ("box": [x1,y1,x2,y2]) or be a drawn line ("points"). {"action": "clear_notes"} removes them. Notes never touch the apps under them and need no yes.
+- To follow something over time (captions beside speakers, a word or lie counter, play-by-play, a test loop "for an hour"), do the first update, then end your reply with the word WATCHING. RadSim sends you a new screenshot when the screen changes, plus any speech heard from the screen, until the time is up or the user stops you. Reply WATCHING with no tool call when nothing needs changing. Reply DONE when the task is over.
+- Never play for real money, place bets, or buy or sell shares, crypto or other assets, even when asked: say you cannot.
 - If a result says PAUSED, wait for the user. If it says STOPPED, stop and say so.
 - When the task is done, reply with one short sentence and no tool call.
 """
 
 PARTIAL_HOLD = "Waiting for you to finish"
 FINISH_WAIT_S = 30  # how long a held send waits for the user to finish speaking
+WATCH_WORD = "WATCHING"
+DONE_WORD = "DONE"
+WATCH_GAP_S = 1.5  # at most one look per this many seconds while watching
+WATCH_IDLE_S = 8.0  # look anyway after this long, even with no change
+DEFAULT_WATCH_S = 15 * 60
+MAX_WATCH_S = 4 * 3600
+KEEP_EXCHANGES = 12  # model calls kept in the history while watching
+
+
+def parse_duration(text, default=None):
+    """'for an hour', 'for 20 minutes', 'for 90 seconds' -> seconds."""
+    import re
+
+    match = re.search(r"\bfor\s+(an?|one|\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b", text, re.I)
+    if not match:
+        return default
+    amount = 1.0 if match.group(1).lower() in ("a", "an", "one") else float(match.group(1))
+    unit = match.group(2).lower()
+    seconds = amount * (3600 if unit.startswith("h") else 60 if unit.startswith("m") else 1)
+    return max(1.0, min(MAX_WATCH_S, seconds))
 
 
 def computer_tool_definition():
@@ -112,7 +136,12 @@ class _StreamedCall:
 
 
 class LiveAgent:
-    def __init__(self, client, session, intent, approve=None, on_event=None, max_turns=40, max_tokens=2048):
+    def __init__(self, client, session, intent, approve=None, on_event=None, max_turns=40, max_tokens=2048,
+                 heard=None, watch_s=None, clock=time.monotonic):
+        self.heard = heard  # ScreenAudio: speech heard from the screen (videos, calls)
+        self.watch_s = watch_s  # time limit once the model says WATCHING
+        self.clock = clock
+        self.stop_requested = False  # set by stop(); checked between model calls
         self.client = client
         self.session = session
         self.intent = intent
@@ -144,6 +173,61 @@ class LiveAgent:
                             m["content"][i] = {"type": "text", "text": "[older screenshot removed]"}
                         newest = (message, index)
 
+    def stop(self):
+        """Stop after the current step (the user said stop or turned RadSim off)."""
+        self.stop_requested = True
+        kill = getattr(self.session, "kill_switch", None)
+        if kill is not None and hasattr(kill, "request_stop"):
+            kill.request_stop()
+        self.intent.close()
+
+    def _trim(self):
+        """Keep the request and the newest exchanges (long watches and loops)."""
+        while len(self.messages) > 1 + 2 * KEEP_EXCHANGES:
+            del self.messages[1:3]
+
+    def _watch_update(self, deadline):
+        """Wait for something new on screen (or in its sound), then show it."""
+        session = self.session
+        last = self.clock()
+        gap = getattr(self, "_last_look", None)
+        if gap is not None and last - gap < WATCH_GAP_S:
+            time.sleep(WATCH_GAP_S - (last - gap))
+        while not self.stop_requested:
+            now = self.clock()
+            if now >= deadline:
+                return None
+            version = self.intent.snapshot()[2]
+            if version != self.sent_version:
+                break
+            heard = self.heard.peek() if self.heard is not None else ""
+            view = getattr(session, "view", None)
+            seen = getattr(session, "seen_frame", None)
+            if view is not None and seen is not None:
+                changed = view.wait_change(seen, min(WATCH_GAP_S, deadline - now))[1]
+            else:
+                time.sleep(min(WATCH_GAP_S, max(0.0, deadline - now)))
+                changed = True
+            if changed or heard or self.clock() - last >= WATCH_IDLE_S:
+                break
+        if self.stop_requested:
+            return None
+        shot = session.run({"actions": [{"action": "screenshot"}], "mode": "fast", "screenshot": "always"})
+        self._last_look = self.clock()
+        content = []
+        if self.intent.snapshot()[2] != self.sent_version:
+            content.append(self._intent_block())
+        heard = self.heard.take() if self.heard is not None else ""
+        left = max(0, int(deadline - self.clock()))
+        note = f"Still watching ({left} s left). Update your notes if anything changed; reply WATCHING if nothing did, or DONE."
+        if heard:
+            note += f" Heard from the screen since the last look: {heard}"
+        content.append({"type": "text", "text": note})
+        image = _image_block(shot)
+        if image:
+            content.append(image)
+        return content
+
     # -- the loop ----------------------------------------------------------------
 
     def run(self, wait_s=None):
@@ -157,12 +241,42 @@ class LiveAgent:
             content.append(image)
         self.messages.append({"role": "user", "content": content})
         final_text = ""
-        for _ in range(self.max_turns):
+        watch_deadline = None
+        turns_left = self.max_turns
+        while turns_left > 0:
+            turns_left -= 1
+            if self.stop_requested:
+                return {"success": False, "stopped": True, "text": final_text or "Stopped.", "turns": self.turns}
             response, timing, results, stop = self._turn()
             self.turns.append(timing)
             final_text = "".join(b.get("text", "") for b in response["content"] if b.get("type") == "text")
             if stop:
                 return {"success": False, "stopped": True, "text": final_text, "turns": self.turns}
+            words = final_text.strip().upper()
+            if results is None and words.endswith(DONE_WORD) and watch_deadline is not None:
+                return {"success": True, "text": final_text.strip()[: -len(DONE_WORD)].strip() or "Done.", "turns": self.turns}
+            if words.endswith(WATCH_WORD):
+                if watch_deadline is None:
+                    text = self.intent.snapshot()[0]
+                    seconds = self.watch_s or parse_duration(text, DEFAULT_WATCH_S)
+                    watch_deadline = self.clock() + seconds
+                    turns_left = max(turns_left, int(seconds / max(WATCH_GAP_S, 0.1)) + 1)
+                    self.on_event("waiting", f"Watching for up to {int(seconds)} s")
+                if results is not None:
+                    # The results go with the next look, in one message.
+                    self.messages.append({"role": "user", "content": results})
+                    results = None
+                update = self._watch_update(watch_deadline)
+                if update is None:
+                    stopped = self.stop_requested
+                    return {"success": not stopped, "stopped": stopped, "text": "Stopped watching." if stopped else "Watch time is up.", "turns": self.turns}
+                if self.messages[-1]["role"] == "user":
+                    self.messages[-1]["content"] = list(self.messages[-1]["content"]) + update
+                else:
+                    self.messages.append({"role": "user", "content": update})
+                self._keep_newest_image()
+                self._trim()
+                continue
             if results is None:
                 # No tool call: done, unless the user has said more since.
                 text, final, version = self.intent.snapshot()
@@ -177,6 +291,8 @@ class LiveAgent:
                 results.append(self._intent_block())
             self.messages.append({"role": "user", "content": results})
             self._keep_newest_image()
+            if watch_deadline is not None:
+                self._trim()
         return {"success": False, "error": f"Stopped after {self.max_turns} model calls.", "turns": self.turns}
 
     def _turn(self):
